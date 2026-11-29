@@ -101,6 +101,34 @@ func TestSSHKeySyncPreservesManualKeysAndRemovesUnassigned(t *testing.T) {
 	assertKeyAbsent(t, file, testKeyA)
 }
 
+func TestSSHKeySyncPreservesManualDuplicateOfManagedKey(t *testing.T) {
+	manager, account, _ := newSSHManagerForTest(t)
+	if _, err := manager.Sync(1, []SSHKeySyncKey{{ID: 1, PublicKey: testKeyA}}); err != nil {
+		t.Fatalf("sync v1: %v", err)
+	}
+
+	// The user appends the exact same line manually after the agent installs it.
+	path := filepath.Join(account.Home, ".ssh", "authorized_keys")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(testKeyA + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := manager.Sync(2, nil); err != nil {
+		t.Fatalf("sync v2: %v", err)
+	}
+	file := readAuthorizedKeys(t, account)
+	if got := strings.Count(file, testKeyA); got != 1 {
+		t.Fatalf("identical key appears %d times after removal, want the manual copy only:\n%s", got, file)
+	}
+}
+
 func TestSSHKeySyncIgnoresStaleVersion(t *testing.T) {
 	manager, account, _ := newSSHManagerForTest(t)
 	if _, err := manager.Sync(5, []SSHKeySyncKey{{ID: 1, PublicKey: testKeyA}}); err != nil {
