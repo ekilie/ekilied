@@ -85,6 +85,29 @@ func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0644)
 }
 
+// stringSliceParam converts a JSON job parameter into a bounded string slice.
+func stringSliceParam(value any) []string {
+	var out []string
+	switch v := value.(type) {
+	case string:
+		if strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+	case []string:
+		out = append(out, v...)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+	}
+	if len(out) > 10 {
+		out = out[:10]
+	}
+	return out
+}
+
 // orDefaultStr returns s if non-empty, otherwise def.
 func orDefaultStr(s, def string) string {
 	if s == "" {

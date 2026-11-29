@@ -112,6 +112,17 @@ func validateActionParams(action string, params map[string]any) error {
 		if _, err := normalizeSSHPublicKey(publicKey); err != nil {
 			return err
 		}
+	case "system_dns_repair":
+		if value, ok := params["force"]; ok {
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("force must be a boolean")
+			}
+		}
+		for _, host := range stringSliceParam(params["check_hosts"]) {
+			if err := validateDomain(strings.ToLower(host)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

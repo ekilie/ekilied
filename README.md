@@ -81,6 +81,7 @@ WebSocket connections are kept alive with a 30 second ping, and reconnect automa
 | `read_nginx_config` | Read and return the site's nginx config as the job result. |
 | `ssl_issue` | Issue a certificate with certbot in nginx mode (`--non-interactive --agree-tos --redirect`). |
 | `ssh_key_sync` | Reconcile the full assigned key list into `authorized_keys` for root and sudo/wheel users. Versioned, serialized, and safe against out-of-order jobs. |
+| `system_dns_repair` | Probe public resolvers, repair `systemd-resolved` only when resolution is broken, preserve working custom DNS, and return resolver latency and health. |
 | `ssh_key_add` | Compatibility wrapper: append one key and record it as managed. |
 | `ssh_key_remove` | Compatibility wrapper: remove one managed key. Manually added keys are never removed. |
 | `service_restart` | Restart an allowlisted systemd service: `nginx`, `supervisor`, or a per-site `ekilie-<site>` unit. Anything else fails the job. |

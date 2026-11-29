@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ekilie/ekilied/internals/config"
+	"github.com/ekilie/ekilied/internals/dnsrepair"
 	"github.com/ekilie/ekilied/internals/dtos"
 )
 
@@ -555,6 +556,24 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 		publicKey, _ := params["public_key"].(string)
 		writeLog("[ssh] removing key (legacy action)")
 		execErr = managedSSHKeys.Remove(publicKey)
+
+	case "system_dns_repair":
+		force, _ := params["force"].(bool)
+		hosts := stringSliceParam(params["check_hosts"])
+		if len(hosts) == 0 {
+			hosts = []string{"github.com"}
+		}
+		writeLog("[dns] checking resolution for %s...", strings.Join(hosts, ", "))
+		result, dnsErr := dnsrepair.Repair(ctx, force, hosts)
+		jobResult = result
+		if dnsErr != nil {
+			writeLog("[dns] repair failed: %v", dnsErr)
+			execErr = dnsErr
+			break
+		}
+		writeLog("[dns] healthy=%t applied=%t resolvers=%s latency=%dms",
+			result.Health.OK, result.Applied,
+			strings.Join(result.Health.Resolvers, " "), result.Health.LatencyMS)
 
 	case "service_restart":
 		service, _ := params["service"].(string)

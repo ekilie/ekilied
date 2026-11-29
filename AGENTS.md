@@ -39,3 +39,11 @@ independent add/remove jobs. Every key action is serialized per agent and
 versioned. Managed keys are tracked per account in
 `/var/lib/ekilied/ssh_keys.json`; keys the agent did not install are never
 removed.
+
+## DNS invariant
+
+DNS repair runs from the agent process every five minutes, so it does not
+depend on the control plane. It probes public resolvers directly, leaves
+working custom DNS untouched, and restores the previous configuration if the
+new one does not fix resolution. Heartbeats carry `dns_ok`, resolvers, check
+time, latency and the last error.
