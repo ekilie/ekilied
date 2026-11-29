@@ -98,6 +98,21 @@ func validateActionParams(action string, params map[string]any) error {
 			return err
 		}
 	}
+	switch action {
+	case "ssh_key_sync":
+		_, keys, err := parseSSHKeySyncParams(params)
+		if err != nil {
+			return err
+		}
+		if _, err := normalizeSSHKeyList(keys); err != nil {
+			return err
+		}
+	case "ssh_key_add", "ssh_key_remove":
+		publicKey, _ := params["public_key"].(string)
+		if _, err := normalizeSSHPublicKey(publicKey); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -66,6 +66,7 @@ func (e *Ekilied) capabilityDTOs() []dtos.Capability {
 		{Name: "systemd", Available: commandExists("systemctl", "--version")},
 		{Name: "php", Available: commandExists("php", "--version")},
 		{Name: "composer", Available: commandExists("composer", "--version")},
+		{Name: "ssh_key_sync", Available: true},
 	}
 }
 
@@ -278,6 +279,7 @@ func (e *Ekilied) detectCapabilities() {
 		{Name: "systemd", Available: commandExists("systemctl", "--version")},
 		{Name: "php", Available: commandExists("php", "--version")},
 		{Name: "composer", Available: commandExists("composer", "--version")},
+		{Name: "ssh_key_sync", Available: true},
 	}
 
 	for _, cap := range caps {
