@@ -422,7 +422,8 @@ maps to a file.
 | `site_raw_nginx` / `read_nginx_config` | `nginx.go` | Raw vhost management |
 | `install_nginx` / `ssl_issue` | `nginx.go` | apt + certbot |
 | `install_node` / `install_bun` | `node.go`, `bun.go` | Runtime installs |
-| `ssh_key_add` / `ssh_key_remove` | `ssh.go` | `authorized_keys` |
+| `ssh_key_sync` | `ssh_sync.go` | Desired-state reconciliation of `authorized_keys` (versioned and serialized) |
+| `ssh_key_add` / `ssh_key_remove` | `ssh.go`, `ssh_sync.go` | Compatibility wrappers over the same managed-key state |
 | `service_restart` | `system.go` | `systemctl restart` for allowlisted units only |
 | `daemon_*` | `supervisor.go` | Supervisor program CRUD |
 | `diagnostics` | `diagnostics.go` | Metrics report |

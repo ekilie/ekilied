@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -428,6 +429,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	}
 
 	var execErr error
+	var jobResult any
 
 	switch action {
 	case "site_create":
@@ -518,17 +520,41 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 		}
 		return
 
+	case "ssh_key_sync":
+		version, keys, parseErr := parseSSHKeySyncParams(params)
+		if parseErr != nil {
+			execErr = parseErr
+			break
+		}
+		writeLog("[ssh] reconciling %d assigned key(s), version %d...", len(keys), version)
+		result, syncErr := managedSSHKeys.Sync(version, keys)
+		if syncErr != nil {
+			execErr = syncErr
+			break
+		}
+		if result.Stale {
+			writeLog("[ssh] ignored stale sync version %d (last applied %d)", version, result.Version)
+		} else {
+			writeLog("[ssh] applied version %d: %d added, %d removed across %s",
+				result.Version, result.Added, result.Removed, strings.Join(result.Accounts, ", "))
+		}
+		jobResult = result
+
 	case "ssh_key_add":
+		// Deprecated compatibility path. The control plane dispatches
+		// ssh_key_sync to agents that support it; older control planes still
+		// send one-shot add jobs.
 		publicKey, _ := params["public_key"].(string)
-		accounts := sshKeyAccounts()
-		writeLog("[ssh] adding key to %s", accountNames(accounts))
-		execErr = addSSHKeyForAccounts(publicKey, accounts)
+		writeLog("[ssh] adding key (legacy action)")
+		execErr = managedSSHKeys.Add(publicKey)
 
 	case "ssh_key_remove":
+		// Deprecated compatibility path. Removal only touches keys this agent
+		// installed, so a delayed remove cannot delete a manual key or one
+		// re-assigned by a newer sync.
 		publicKey, _ := params["public_key"].(string)
-		accounts := sshKeyAccounts()
-		writeLog("[ssh] removing key from %s", accountNames(accounts))
-		execErr = removeSSHKeyForAccounts(publicKey, accounts)
+		writeLog("[ssh] removing key (legacy action)")
+		execErr = managedSSHKeys.Remove(publicKey)
 
 	case "service_restart":
 		service, _ := params["service"].(string)
@@ -603,7 +629,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	writeLog("[complete] %s", status)
 	lb.flushNow()
 
-	if err := e.client.CompleteJob(ctx, jobID, status, errMsg, action, nil); err != nil {
+	if err := e.client.CompleteJob(ctx, jobID, status, errMsg, action, jobResult); err != nil {
 		log.Printf("complete job %d failed: %v", jobID, err)
 	}
 }
