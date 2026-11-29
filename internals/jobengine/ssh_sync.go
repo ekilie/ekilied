@@ -312,9 +312,12 @@ func reconcileSSHAccount(account sshAccount, desired, managed []string) (added, 
 	for _, key := range desired {
 		desiredSet[key] = struct{}{}
 	}
-	managedSet := make(map[string]struct{}, len(managed))
+	// Track how many matching lines this agent installed. A user may append
+	// an identical line manually, so removal must delete only our count and
+	// leave the manual duplicate in place.
+	managedCounts := make(map[string]int, len(managed))
 	for _, key := range managed {
-		managedSet[key] = struct{}{}
+		managedCounts[key]++
 	}
 
 	lines := splitAuthorizedKeyLines(string(data))
@@ -325,8 +328,9 @@ func reconcileSSHAccount(account sshAccount, desired, managed []string) (added, 
 		if key == "" {
 			continue
 		}
-		if _, isManaged := managedSet[key]; isManaged {
+		if count := managedCounts[key]; count > 0 {
 			if _, stillDesired := desiredSet[key]; !stillDesired {
+				managedCounts[key] = count - 1
 				removed++
 				continue
 			}
@@ -346,27 +350,27 @@ func reconcileSSHAccount(account sshAccount, desired, managed []string) (added, 
 		added++
 	}
 
-	nextManaged = make([]string, 0, len(desired))
-	seenManaged := make(map[string]struct{}, len(desired))
+	nextManaged = make([]string, 0, len(managed)+len(desired))
+	accounted := make(map[string]struct{}, len(desired))
 	for _, key := range managed {
 		if _, stillDesired := desiredSet[key]; !stillDesired {
 			continue
 		}
-		if _, dup := seenManaged[key]; dup {
+		if managedCounts[key] <= 0 {
 			continue
 		}
 		nextManaged = append(nextManaged, key)
-		seenManaged[key] = struct{}{}
+		accounted[key] = struct{}{}
+		managedCounts[key]--
 	}
 	for _, key := range desired {
 		if _, wasAdded := appended[key]; !wasAdded {
 			continue
 		}
-		if _, dup := seenManaged[key]; dup {
+		if _, ok := accounted[key]; ok {
 			continue
 		}
 		nextManaged = append(nextManaged, key)
-		seenManaged[key] = struct{}{}
 	}
 	sort.Strings(nextManaged)
 
