@@ -81,6 +81,14 @@ func collectMetrics() dtos.HeartbeatMetrics {
 
 func (e *Ekilied) sendHeartbeat(ctx context.Context) error {
 	metrics := collectMetrics()
+	health := e.DNSHealth()
+	metrics.DNSOK = health.OK
+	metrics.DNSResolvers = health.Resolvers
+	metrics.DNSError = health.Error
+	metrics.DNSLatencyMS = health.LatencyMS
+	if !health.CheckedAt.IsZero() {
+		metrics.DNSCheckedAt = health.CheckedAt.UTC().Format(time.RFC3339)
+	}
 
 	loadVal := 0.0
 	if len(metrics.LoadAvg) > 0 {

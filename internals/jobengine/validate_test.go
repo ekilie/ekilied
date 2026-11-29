@@ -150,6 +150,15 @@ func TestValidateActionParams(t *testing.T) {
 	if err := validateActionParams("daemon_create", map[string]any{"site_name": "ok", "name": "worker-1"}); err != nil {
 		t.Fatalf("valid daemon rejected: %v", err)
 	}
+	if err := validateActionParams("system_dns_repair", map[string]any{"force": "yes"}); err == nil {
+		t.Fatal("non-boolean force must be rejected")
+	}
+	if err := validateActionParams("system_dns_repair", map[string]any{"check_hosts": []any{"../../etc/passwd"}}); err == nil {
+		t.Fatal("invalid check host must be rejected")
+	}
+	if err := validateActionParams("system_dns_repair", map[string]any{"force": true, "check_hosts": []any{"github.com", "engine.ekilie.cloud"}}); err != nil {
+		t.Fatalf("valid DNS repair params: %v", err)
+	}
 }
 
 // Acceptance test for ekilie/ekilied#7: site_delete with a traversing site

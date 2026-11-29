@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/ekilie/ekilied/internals/config"
+	"github.com/ekilie/ekilied/internals/dnsrepair"
 	"github.com/ekilie/ekilied/internals/dtos"
 	"github.com/ekilie/ekilied/internals/jobengine"
 	"github.com/ekilie/ekilied/internals/models"
 	"gorm.io/gorm"
 )
+
+const dnsCheckInterval = 5 * time.Minute
 
 type Ekilied struct {
 	cfg    *config.Config
@@ -25,6 +28,9 @@ type Ekilied struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	dnsMu     sync.RWMutex
+	dnsHealth dnsrepair.Health
 }
 
 func New(cfg *config.Config, db *gorm.DB) (*Ekilied, error) {
@@ -67,6 +73,7 @@ func (e *Ekilied) capabilityDTOs() []dtos.Capability {
 		{Name: "php", Available: commandExists("php", "--version")},
 		{Name: "composer", Available: commandExists("composer", "--version")},
 		{Name: "ssh_key_sync", Available: true},
+		{Name: "system_dns_repair", Available: true},
 	}
 }
 
@@ -133,6 +140,7 @@ func (e *Ekilied) Start() error {
 	}
 
 	e.wg.Go(func() { ; e.heartbeatLoop() })
+	e.wg.Go(func() { ; e.dnsLoop() })
 
 	e.wg.Go(func() { ; e.ws.Connect(e.ctx) })
 
@@ -234,6 +242,47 @@ func (e *Ekilied) heartbeatLoop() {
 	}
 }
 
+// dnsLoop checks resolution every five minutes and repairs it locally when it
+// is broken. It runs inside the agent, so recovery never depends on the
+// control plane being reachable.
+func (e *Ekilied) dnsLoop() {
+	hosts := dnsrepair.DefaultHosts(e.cfg.APIURL)
+	checkAndRepair := func() {
+		ctx, cancel := context.WithTimeout(e.ctx, 60*time.Second)
+		defer cancel()
+		result, err := dnsrepair.Repair(ctx, false, hosts)
+		if err != nil {
+			log.Printf("[dns] background repair failed: %v", err)
+		}
+		e.setDNSHealth(result.Health)
+	}
+	checkAndRepair()
+
+	ticker := time.NewTicker(dnsCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-ticker.C:
+			checkAndRepair()
+		}
+	}
+}
+
+func (e *Ekilied) setDNSHealth(health dnsrepair.Health) {
+	e.dnsMu.Lock()
+	e.dnsHealth = health
+	e.dnsMu.Unlock()
+}
+
+// DNSHealth returns the last DNS check, safe for the heartbeat goroutine.
+func (e *Ekilied) DNSHealth() dnsrepair.Health {
+	e.dnsMu.RLock()
+	defer e.dnsMu.RUnlock()
+	return e.dnsHealth
+}
+
 // pollInterval is the configured job poll cadence, used whether or not the
 // WebSocket is connected. WS triggers are real time; polling is the catch-up
 // channel, so a single interval keeps the poll_interval knob predictable.
@@ -280,6 +329,7 @@ func (e *Ekilied) detectCapabilities() {
 		{Name: "php", Available: commandExists("php", "--version")},
 		{Name: "composer", Available: commandExists("composer", "--version")},
 		{Name: "ssh_key_sync", Available: true},
+		{Name: "system_dns_repair", Available: true},
 	}
 
 	for _, cap := range caps {

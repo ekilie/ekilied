@@ -58,6 +58,15 @@ type HeartbeatMetrics struct {
 	Hostname         string `json:"hostname,omitempty"`
 	Platform         string `json:"platform,omitempty"`
 	KernelArch       string `json:"kernel_arch,omitempty"`
+
+	// DNS health from the local resolver check. DNSCheckedAt is empty until
+	// the first check completes, which lets the control plane distinguish
+	// "not reported" from a failed check.
+	DNSOK        bool     `json:"dns_ok"`
+	DNSResolvers []string `json:"dns_resolvers,omitempty"`
+	DNSCheckedAt string   `json:"dns_checked_at,omitempty"`
+	DNSError     string   `json:"dns_error,omitempty"`
+	DNSLatencyMS int64    `json:"dns_latency_ms,omitempty"`
 }
 
 type HeartbeatResponse struct {
