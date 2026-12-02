@@ -1,5 +1,7 @@
 package dtos
 
+import "time"
+
 type RegisterRequest struct {
 	ServerID     uint         `json:"server_id"`
 	Token        string       `json:"token"`
@@ -84,8 +86,18 @@ type JobItem struct {
 	Timeout    int            `json:"timeout"`
 }
 
+// JobSummary is the metadata-only response from GET /agents/jobs. Params are
+// intentionally absent; the daemon must claim the job to receive them.
+type JobSummary struct {
+	ID         uint      `json:"id"`
+	Type       string    `json:"type"`
+	Action     string    `json:"action"`
+	CreatedAt  time.Time `json:"created_at"`
+	MaxRetries int       `json:"max_retries"`
+}
+
 type PollJobsResponse struct {
-	Data []JobItem `json:"data"`
+	Data []JobSummary `json:"data"`
 }
 
 type StreamLogsRequest struct {

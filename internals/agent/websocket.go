@@ -567,7 +567,7 @@ func (c *WSClient) SendHeartbeat(ctx context.Context, agentID, sessionToken stri
 // ── Job HTTP helpers (used by job engine) ────────────────────────────────
 
 // PollJobs fetches all pending jobs from the control plane via GET /agents/jobs.
-func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobItem, error) {
+func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobSummary, error) {
 	t := ts()
 	log.Printf("[http] [ts=%s] polling jobs from %s/agents/jobs", t, c.cfg.APIURL)
 	req, _ := http.NewRequestWithContext(ctx, "GET", c.cfg.APIURL+"/agents/jobs", nil)
@@ -581,7 +581,7 @@ func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobItem, error) {
 	defer resp.Body.Close()
 
 	var result struct {
-		Data []dtos.JobItem `json:"data"`
+		Data []dtos.JobSummary `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		log.Printf("[http] [ts=%s] poll jobs decode error: %v", t, err)
