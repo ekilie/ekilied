@@ -130,3 +130,43 @@ func TestHandleJobTriggerHonorsJobTimeout(t *testing.T) {
 	}
 	t.Fatal("timed out job was never completed")
 }
+
+func TestActiveJobIDsTracksRunningJob(t *testing.T) {
+	oldRoot := sitesRoot
+	sitesRoot = t.TempDir()
+	t.Cleanup(func() { sitesRoot = oldRoot })
+
+	client := &fakeJobClient{}
+	e := NewJobEngine(client)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		e.ExecuteWithTimeout(ctx, 203, "command", map[string]any{
+			"site_name": "demo",
+			"command":   "sleep 30",
+		}, 30)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		ids := e.ActiveJobIDs()
+		if len(ids) == 1 && ids[0] == 203 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ids := e.ActiveJobIDs(); len(ids) != 1 || ids[0] != 203 {
+		t.Fatalf("active jobs = %v, want [203]", ids)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled job did not return")
+	}
+	if ids := e.ActiveJobIDs(); len(ids) != 0 {
+		t.Fatalf("active jobs after cancel = %v, want none", ids)
+	}
+}

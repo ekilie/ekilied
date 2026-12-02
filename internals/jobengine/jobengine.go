@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -308,6 +309,20 @@ type JobEngine struct {
 func (e *JobEngine) IsDispatched(jobID uint) bool {
 	_, loaded := e.dispatched.Load(jobID)
 	return loaded
+}
+
+// ActiveJobIDs returns the IDs of jobs currently executing, sorted so shutdown
+// logs are stable.
+func (e *JobEngine) ActiveJobIDs() []uint {
+	var ids []uint
+	e.active.Range(func(key, _ any) bool {
+		if id, ok := key.(uint); ok {
+			ids = append(ids, id)
+		}
+		return true
+	})
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
 }
 
 func (e *JobEngine) markDispatched(jobID uint) bool {
