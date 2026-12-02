@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math/rand/v2"
 	"net/http"
@@ -16,6 +17,25 @@ import (
 	"github.com/ekilie/ekilied/internals/config"
 	"github.com/ekilie/ekilied/internals/dtos"
 	"github.com/ekilie/ekilied/internals/jobengine"
+)
+
+// Connection limits. Job payloads can carry deploy scripts and env maps, so
+// the WebSocket read limit is far above the library default of 32KB. The write
+// and ping timeouts keep a half-dead TCP connection from wedging the pumps.
+const (
+	defaultWSReadLimit          = 4 << 20
+	defaultWSWriteTimeout       = 10 * time.Second
+	defaultWSPingTimeout        = 10 * time.Second
+	defaultMaxHTTPResponseBytes = 16 << 20
+	wsPingInterval              = 30 * time.Second
+)
+
+// Variables so tests can shrink the timeouts and limits.
+var (
+	wsReadLimit          int64 = defaultWSReadLimit
+	wsWriteTimeout             = defaultWSWriteTimeout
+	wsPingTimeout              = defaultWSPingTimeout
+	maxHTTPResponseBytes int64 = defaultMaxHTTPResponseBytes
 )
 
 // JobHandler is the callback signature for when a job trigger arrives via WebSocket.
@@ -124,6 +144,28 @@ func (c *WSClient) sendError(errType, message string) {
 	}
 }
 
+// decodeLimitedJSON decodes a JSON response body with a hard size cap, so a
+// buggy or compromised control plane cannot make the daemon allocate an
+// unbounded response.
+func decodeLimitedJSON(resp *http.Response, v any) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPResponseBytes+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(body)) > maxHTTPResponseBytes {
+		return fmt.Errorf("response body exceeds %d bytes", maxHTTPResponseBytes)
+	}
+	return json.Unmarshal(body, v)
+}
+
+// writeMessage writes a text message with a bounded context. A blocked write
+// times out so the egress pump can tear the connection down and reconnect.
+func (c *WSClient) writeMessage(ctx context.Context, conn *websocket.Conn, msg []byte) error {
+	writeCtx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
+	defer cancel()
+	return conn.Write(writeCtx, websocket.MessageText, msg)
+}
+
 // SetDockerService attaches a DockerService for handling container-related
 // WebSocket messages (list_containers, log_stream).
 func (c *WSClient) SetDockerService(docker *DockerService) {
@@ -164,7 +206,7 @@ func (c *WSClient) Register(ctx context.Context, capabilities []dtos.Capability)
 		Success bool                  `json:"success"`
 		Data    dtos.RegisterResponse `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+	if err := decodeLimitedJSON(resp, &apiResp); err != nil {
 		return "", "", fmt.Errorf("decode: %w", err)
 	}
 	result := apiResp.Data
@@ -272,7 +314,8 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
-	log.Printf("[ws] [ts=%s] connected", ts())
+	conn.SetReadLimit(wsReadLimit)
+	log.Printf("[ws] [ts=%s] connected (read limit %d bytes)", ts(), wsReadLimit)
 
 	c.setConn(conn)
 	c.connected.Store(true)
@@ -317,8 +360,9 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				return
 			case msg := <-c.egress:
 				log.Printf("[ws] [ts=%s] send (high) %d bytes", ts(), len(msg))
-				if err := conn.Write(connCtx, websocket.MessageText, msg); err != nil {
+				if err := c.writeMessage(connCtx, conn, msg); err != nil {
 					log.Printf("[ws] [ts=%s] write error (high): %v", ts(), err)
+					conn.CloseNow()
 					return
 				}
 			case msg := <-c.egressLow:
@@ -327,8 +371,9 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 					select {
 					case high := <-c.egress:
 						log.Printf("[ws] [ts=%s] send (high->low drain) %d bytes", ts(), len(high))
-						if err := conn.Write(connCtx, websocket.MessageText, high); err != nil {
+						if err := c.writeMessage(connCtx, conn, high); err != nil {
 							log.Printf("[ws] [ts=%s] write error (drain): %v", ts(), err)
+							conn.CloseNow()
 							return
 						}
 					default:
@@ -337,8 +382,9 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				}
 			writeLow:
 				log.Printf("[ws] [ts=%s] send (low) %d bytes", ts(), len(msg))
-				if err := conn.Write(connCtx, websocket.MessageText, msg); err != nil {
+				if err := c.writeMessage(connCtx, conn, msg); err != nil {
 					log.Printf("[ws] [ts=%s] write error (low): %v", ts(), err)
+					conn.CloseNow()
 					return
 				}
 			}
@@ -349,14 +395,18 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 	pumps.Add(1)
 	go func() {
 		defer pumps.Done()
-		pingTicker := time.NewTicker(30 * time.Second)
+		pingTicker := time.NewTicker(wsPingInterval)
 		defer pingTicker.Stop()
 		for {
 			select {
 			case <-pingTicker.C:
 				log.Printf("[ws] [ts=%s] sending ping", ts())
-				if err := conn.Ping(connCtx); err != nil {
+				pingCtx, cancel := context.WithTimeout(connCtx, wsPingTimeout)
+				err := conn.Ping(pingCtx)
+				cancel()
+				if err != nil {
 					log.Printf("[ws] [ts=%s] ping error: %v", ts(), err)
+					conn.CloseNow()
 					return
 				}
 				log.Printf("[ws] [ts=%s] ping ok (pong received)", ts())
@@ -556,7 +606,7 @@ func (c *WSClient) SendHeartbeat(ctx context.Context, agentID, sessionToken stri
 	}
 
 	var result dtos.HeartbeatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && result.PendingJobsCount > 0 {
+	if err := decodeLimitedJSON(resp, &result); err == nil && result.PendingJobsCount > 0 {
 		log.Printf("[ws] [ts=%s] HTTP heartbeat ok, %d pending job(s)", t, result.PendingJobsCount)
 	} else {
 		log.Printf("[ws] [ts=%s] HTTP heartbeat ok", t)
@@ -583,7 +633,7 @@ func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobSummary, error) {
 	var result struct {
 		Data []dtos.JobSummary `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := decodeLimitedJSON(resp, &result); err != nil {
 		log.Printf("[http] [ts=%s] poll jobs decode error: %v", t, err)
 		return nil, err
 	}
@@ -628,7 +678,7 @@ func (c *WSClient) ClaimJob(ctx context.Context, jobID uint) (*dtos.JobItem, err
 		Success bool          `json:"success"`
 		Data    *dtos.JobItem `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+	if err := decodeLimitedJSON(resp, &apiResp); err != nil {
 		log.Printf("[http] [ts=%s] claim job %d decode error: %v", t, jobID, err)
 		return nil, fmt.Errorf("decode job %d: %w", jobID, err)
 	}
