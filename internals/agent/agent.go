@@ -216,15 +216,71 @@ func (e *Ekilied) checkAndUpdate(repo string) bool {
 	return true
 }
 
+// defaultShutdownTimeout is the graceful window when the config does not set
+// shutdown_timeout. Keep the systemd unit's TimeoutStopSec above this plus a
+// margin so systemd does not SIGKILL before the daemon gives up.
+const defaultShutdownTimeout = 30 * time.Second
+
 func (e *Ekilied) Stop() {
-	log.Println("stopping ekilied...")
-	e.cancel()
+	timeout := defaultShutdownTimeout
+	if e.cfg != nil && e.cfg.ShutdownTimeout > 0 {
+		timeout = time.Duration(e.cfg.ShutdownTimeout) * time.Second
+	}
+	e.StopWithTimeout(timeout)
+}
+
+// StopWithTimeout cancels the agent and waits at most timeout for its workers
+// and in-flight jobs. It always writes the disconnected presence state and
+// returns, even when a job ignores cancellation, so systemd does not have to
+// SIGKILL the daemon. Stragglers are reported by job ID for diagnosis.
+func (e *Ekilied) StopWithTimeout(timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = defaultShutdownTimeout
+	}
+	log.Printf("stopping ekilied (graceful window %s)...", timeout)
+
+	if e.cancel != nil {
+		e.cancel()
+	}
 	if e.docker != nil {
 		e.docker.Close()
 	}
-	e.wg.Wait()
-	e.db.Model(&models.Identity{}).Where("1 = 1").Update("connected", false)
+
+	if ids := e.activeJobIDs(); len(ids) > 0 {
+		log.Printf("[stop] waiting for %d in-flight job(s): %v", len(ids), ids)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		e.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		log.Println("[stop] all workers stopped")
+	case <-time.After(timeout):
+		if ids := e.activeJobIDs(); len(ids) > 0 {
+			log.Printf("[stop] graceful window expired; %d job(s) still running: %v", len(ids), ids)
+		} else {
+			log.Println("[stop] graceful window expired with no tracked jobs")
+		}
+	}
+
+	if e.db != nil {
+		if err := e.db.Model(&models.Identity{}).Where("1 = 1").Update("connected", false).Error; err != nil {
+			log.Printf("[stop] presence update failed: %v", err)
+		}
+	}
 	log.Println("ekilied stopped")
+}
+
+// activeJobIDs returns sorted job IDs, or nil when the engine is absent.
+func (e *Ekilied) activeJobIDs() []uint {
+	if e.engine == nil {
+		return nil
+	}
+	return e.engine.ActiveJobIDs()
 }
 
 func (e *Ekilied) heartbeatLoop() {

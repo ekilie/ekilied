@@ -89,6 +89,8 @@ The daemon currently runs as root and all site files are root-owned. Any future 
 
 Every job runs under a bounded context. The control plane `timeout` is honored when present and capped at 30 minutes; a missing value uses the 30 minute cap. The limit is logged as `[timeout] job limit ...`, and a job that exceeds it fails with `timeout after ...`. Commands run in their own process group, so a timeout kills shell-spawned grandchildren instead of leaving them behind.
 
+Shutdown has its own graceful window (`shutdown_timeout`, default 30 seconds). On SIGTERM or SIGINT the daemon cancels workers and waiting jobs, logs the in-flight job IDs, and returns after the window even if one of them ignores cancellation. The disconnected presence state is written before exit. Set systemd `TimeoutStopSec` above `shutdown_timeout` plus a margin (for example `TimeoutStopSec=45` for the default 30 second window) so systemd does not SIGKILL first.
+
 ## Actions
 
 | Action | Description |
@@ -149,6 +151,7 @@ api_url: https://engine.ekilie.cloud
 ws_url: wss://engine.ekilie.cloud/api/v1/agents/ws
 poll_interval: 5
 heartbeat_interval: 30
+shutdown_timeout: 30
 auto_update: true
 update_check_interval: 86400
 ```
@@ -171,6 +174,7 @@ update_check_interval: 86400
 | `--heartbeat-interval` | | Heartbeat interval in seconds |
 | `--auto-update` | | Enable automatic self-update. Only overrides `auto_update` from the config file when explicitly passed |
 | `--update-interval` | | Update check interval in seconds (default `86400`) |
+| `--shutdown-timeout` | | Graceful shutdown window in seconds (default `30`) |
 | `--setup` | | Run the one-time registration and write the config, then exit |
 | `--update` | | Check for an update, replace the binary, and exit |
 | `--version` | `-v` | Print version and exit |
@@ -178,7 +182,7 @@ update_check_interval: 86400
 
 ### Environment variables
 
-`EKILIED_API_URL`, `EKILIED_WS_URL`, `EKILIED_SERVER_ID`, `EKILIED_SESSION_TOKEN`, `EKILIED_REGISTRATION_TOKEN`, `EKILIED_DB_PATH`, `EKILIED_DATA_DIR`, `EKILIED_LOG_DIR`, `EKILIED_SOCKET_PATH`, `EKILIED_LOG_LEVEL`, `EKILIED_POLL_INTERVAL`, `EKILIED_HEARTBEAT_INTERVAL`, `EKILIED_AUTO_UPDATE`, `EKILIED_UPDATE_INTERVAL`.
+`EKILIED_API_URL`, `EKILIED_WS_URL`, `EKILIED_SERVER_ID`, `EKILIED_SESSION_TOKEN`, `EKILIED_REGISTRATION_TOKEN`, `EKILIED_DB_PATH`, `EKILIED_DATA_DIR`, `EKILIED_LOG_DIR`, `EKILIED_SOCKET_PATH`, `EKILIED_LOG_LEVEL`, `EKILIED_POLL_INTERVAL`, `EKILIED_HEARTBEAT_INTERVAL`, `EKILIED_SHUTDOWN_TIMEOUT`, `EKILIED_AUTO_UPDATE`, `EKILIED_UPDATE_INTERVAL`.
 
 The daemon reads these from the process environment only. It does not load a `.env` file from its working directory, so a site checkout cannot override `EKILIED_API_URL` or `EKILIED_SESSION_TOKEN` if the daemon is restarted with that directory as its CWD. In production, set them through systemd with `Environment=` or `EnvironmentFile=/etc/ekilie/agent.env`, which keeps the source explicit and auditable.
 
@@ -194,6 +198,7 @@ The daemon reads these from the process environment only. It does not load a `.e
 | Log level | `info` |
 | Poll interval | 5 seconds, used whether or not the WebSocket is connected |
 | Heartbeat interval | 30 seconds |
+| Shutdown window | 30 seconds |
 | Auto-update | Enabled, checked at startup and every 24 hours |
 
 Notes:
@@ -232,7 +237,7 @@ Installed locations:
 | `/usr/local/bin/ekilied` | Binary |
 | `/etc/ekilie/agent.yml` | Config and credentials (mode `0600`) |
 | `/etc/ekilie/agent.env` | Optional systemd environment file |
-| `/etc/systemd/system/ekilied.service` | Unit with `Restart=always`, `RestartSec=10` |
+| `/etc/systemd/system/ekilied.service` | Unit with `Restart=always`, `RestartSec=10`, and `TimeoutStopSec` above `shutdown_timeout` |
 
 ## Build and test
 

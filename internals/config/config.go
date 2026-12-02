@@ -32,6 +32,7 @@ type FlagOverrides struct {
 	HeartbeatInterval int
 	AutoUpdate        *bool
 	UpdateInterval    int
+	ShutdownTimeout   int
 }
 
 type ConfigOption func(*Config)
@@ -80,6 +81,9 @@ func WithFlags(overrides FlagOverrides) ConfigOption {
 		if overrides.UpdateInterval > 0 {
 			cfg.UpdateCheckInterval = overrides.UpdateInterval
 		}
+		if overrides.ShutdownTimeout > 0 {
+			cfg.ShutdownTimeout = overrides.ShutdownTimeout
+		}
 	}
 }
 
@@ -105,6 +109,10 @@ type Config struct {
 	// Runtime
 	LogLevel string `yaml:"log_level"`
 
+	// Shutdown is how long Stop waits for workers and in-flight jobs before
+	// returning. Keep systemd TimeoutStopSec above this window.
+	ShutdownTimeout int `yaml:"shutdown_timeout"`
+
 	// Auto-update
 	AutoUpdate          bool `yaml:"auto_update"`
 	UpdateCheckInterval int  `yaml:"update_check_interval"`
@@ -124,6 +132,7 @@ func Defaults() *Config {
 		LogDir:              "/var/log/ekilie",
 		SocketPath:          "/var/run/ekilie/agent.sock",
 		LogLevel:            "info",
+		ShutdownTimeout:     30,
 		AutoUpdate:          true,
 		UpdateCheckInterval: 86400,
 	}
@@ -151,6 +160,9 @@ func (c *Config) SetDefaults() {
 	}
 	if c.LogLevel == "" {
 		c.LogLevel = d.LogLevel
+	}
+	if c.ShutdownTimeout == 0 {
+		c.ShutdownTimeout = d.ShutdownTimeout
 	}
 	if c.UpdateCheckInterval == 0 {
 		c.UpdateCheckInterval = d.UpdateCheckInterval
@@ -385,11 +397,12 @@ type yamlConfig struct {
 	PollInterval      *int    `yaml:"poll_interval"`
 	HeartbeatInterval *int    `yaml:"heartbeat_interval"`
 
-	DBPath     *string `yaml:"db_path"`
-	DataDir    *string `yaml:"data_dir"`
-	LogDir     *string `yaml:"log_dir"`
-	SocketPath *string `yaml:"socket_path"`
-	LogLevel   *string `yaml:"log_level"`
+	DBPath          *string `yaml:"db_path"`
+	DataDir         *string `yaml:"data_dir"`
+	LogDir          *string `yaml:"log_dir"`
+	SocketPath      *string `yaml:"socket_path"`
+	LogLevel        *string `yaml:"log_level"`
+	ShutdownTimeout *int    `yaml:"shutdown_timeout"`
 
 	AutoUpdate          *bool `yaml:"auto_update"`
 	UpdateCheckInterval *int  `yaml:"update_check_interval"`
@@ -475,6 +488,9 @@ func applyYAML(cfg *Config, yc yamlConfig) {
 	if yc.LogLevel != nil {
 		cfg.LogLevel = *yc.LogLevel
 	}
+	if yc.ShutdownTimeout != nil {
+		cfg.ShutdownTimeout = *yc.ShutdownTimeout
+	}
 	if yc.AutoUpdate != nil {
 		cfg.AutoUpdate = *yc.AutoUpdate
 		cfg.AutoUpdateSource = "config file"
@@ -537,6 +553,11 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("EKILIED_LOG_LEVEL"); v != "" {
 		cfg.LogLevel = v
+	}
+	if v := os.Getenv("EKILIED_SHUTDOWN_TIMEOUT"); v != "" {
+		if i, err := strconv.Atoi(v); err == nil && i > 0 {
+			cfg.ShutdownTimeout = i
+		}
 	}
 	if v := os.Getenv("EKILIED_POLL_INTERVAL"); v != "" {
 		if i, err := strconv.Atoi(v); err == nil {

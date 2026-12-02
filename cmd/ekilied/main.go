@@ -30,6 +30,7 @@ type Flags struct {
 	HeartbeatInterval int
 	AutoUpdate        optionalBool
 	UpdateInterval    int
+	ShutdownTimeout   int
 	Setup             bool
 	UpdateFlag        bool
 	VersionFlag       bool
@@ -103,6 +104,7 @@ func parseFlags() Flags {
 
 	flag.Var(&f.AutoUpdate, "auto-update", "enable automatic self-update (overrides auto_update from the config file only when passed)")
 	flag.IntVar(&f.UpdateInterval, "update-interval", 86400, "update check interval in seconds (default: 86400 = 24h)")
+	flag.IntVar(&f.ShutdownTimeout, "shutdown-timeout", 0, "graceful shutdown window in seconds (default: 30)")
 
 	flag.BoolVar(&f.Setup, "setup", false, "run setup mode: register with token and write config")
 	flag.BoolVar(&f.VersionFlag, "version", false, "print version and exit")
@@ -185,6 +187,7 @@ func main() {
 		HeartbeatInterval: f.HeartbeatInterval,
 		AutoUpdate:        autoUpdateOverride(f),
 		UpdateInterval:    f.UpdateInterval,
+		ShutdownTimeout:   f.ShutdownTimeout,
 	}))
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)

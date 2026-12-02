@@ -447,3 +447,25 @@ func TestLoadIgnoresDotEnvInWorkingDirectory(t *testing.T) {
 		t.Fatalf("session token = %q, hostile .env was loaded", cfg.SessionToken)
 	}
 }
+
+func TestShutdownTimeoutConfig(t *testing.T) {
+	path := writeFixture(t, "api_url: https://engine.example.com\nshutdown_timeout: 45\n")
+	t.Setenv("EKILIED_SHUTDOWN_TIMEOUT", "")
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ShutdownTimeout != 45 {
+		t.Fatalf("shutdown_timeout = %d, want 45", cfg.ShutdownTimeout)
+	}
+
+	t.Setenv("EKILIED_SHUTDOWN_TIMEOUT", "60")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load with env: %v", err)
+	}
+	if cfg.ShutdownTimeout != 60 {
+		t.Fatalf("env shutdown_timeout = %d, want 60", cfg.ShutdownTimeout)
+	}
+}
