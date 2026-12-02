@@ -58,6 +58,7 @@ func run(ctx context.Context, out io.Writer, name string, args ...string) error 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	prepareCommand(cmd)
 	tail := newTailWriter(out, maxErrorTailBytes)
 	cmd.Stdout = tail
 	cmd.Stderr = tail
@@ -68,6 +69,13 @@ func run(ctx context.Context, out io.Writer, name string, args ...string) error 
 		return fmt.Errorf("%s failed: %w", name, err)
 	}
 	return nil
+}
+
+// prepareCommand makes a command killable as a process group and bounds how
+// long Wait blocks on inherited output pipes after the context is done.
+func prepareCommand(cmd *exec.Cmd) {
+	setProcessGroup(cmd)
+	cmd.WaitDelay = 5 * time.Second
 }
 
 // truncateError bounds an error string that will be stored on the control
