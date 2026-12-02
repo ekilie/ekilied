@@ -56,6 +56,14 @@ WebSocket connections are kept alive with a 30 second ping, and reconnect automa
 | Docker | WS `list_containers`, `log_stream`, `log_stream_stop` | Only when the Docker socket is reachable; streams container logs with a bounded tail, up to 5 concurrent streams per connection |
 | Token rotation | WS `token_rotated` | Updates the in-memory session token |
 
+### Private repository authentication
+
+Private GitHub HTTPS repositories use a short-lived installation token. The daemon passes it to git through `GIT_ASKPASS`: a `0700` helper script reads a `0600` token file inside a `0700` temporary directory, and the directory is removed after the clone or fetch. The token never appears in argv, the process environment, `.git/config`, or the remote URL.
+
+Job logs are scrubbed for credential URLs, authorization headers, and common token shapes before they are buffered for the control plane.
+
+Non-GitHub private hosts are not authenticated by the platform today. Use a public URL or configure credentials outside the platform. SSH remotes are passed through as provided.
+
 ### Session lifecycle
 
 - `ekilied --setup` registers once and writes `agent_id` and `session_token` into `/etc/ekilie/agent.yml`.

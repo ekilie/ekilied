@@ -2,7 +2,6 @@ package jobengine
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net/url"
@@ -57,13 +56,22 @@ func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSH
 		return err
 	}
 
+	auth, err := newGitAuth(cleanURL, gitToken, isGitHub)
+	if err != nil {
+		return err
+	}
+	defer auth.cleanup()
+
 	env := []string{
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
+		// Disable credential helpers so git cannot persist the askpass token
+		// in a helper store.
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=credential.helper",
+		"GIT_CONFIG_VALUE_0=",
 	}
-	if gitToken != "" && isGitHub {
-		env = append(env, gitAuthEnv(gitToken)...)
-	}
+	env = append(env, auth.Env...)
 	out := newRedactingWriter(lb, gitToken)
 
 	ref := branch
@@ -77,7 +85,7 @@ func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSH
 		if ref != "HEAD" {
 			args = append(args, "-b", ref)
 		}
-		args = append(args, cleanURL, repoDir)
+		args = append(args, auth.URL, repoDir)
 		if err := runGit(ctx, "", args, env, out); err != nil {
 			return err
 		}
@@ -104,28 +112,28 @@ func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSH
 	}
 
 	if commitSHA != "" {
-		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", "origin", ref}, env, out); err == nil {
+		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", auth.URL, ref}, env, out); err == nil {
 			if err := runGit(ctx, repoDir, []string{"checkout", "-f", "-q", commitSHA}, env, out); err == nil {
 				return nil
 			}
 		}
-		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", "origin", commitSHA}, env, out); err != nil {
+		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", auth.URL, commitSHA}, env, out); err != nil {
 			return err
 		}
 		return runGit(ctx, repoDir, []string{"checkout", "-f", "-q", commitSHA}, env, out)
 	}
 
 	if ref == "HEAD" {
-		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", "origin"}, env, out); err != nil {
+		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", auth.URL}, env, out); err != nil {
 			return err
 		}
 		return runGit(ctx, repoDir, []string{"checkout", "-f", "-q", "FETCH_HEAD"}, env, out)
 	}
 
-	if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", "origin", ref}, env, out); err != nil {
+	if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", auth.URL, ref}, env, out); err != nil {
 		return err
 	}
-	return runGit(ctx, repoDir, []string{"checkout", "-f", "-q", "origin/" + ref}, env, out)
+	return runGit(ctx, repoDir, []string{"checkout", "-f", "-q", "FETCH_HEAD"}, env, out)
 }
 
 // runGit executes git with the supplied environment and a redacting writer.
@@ -138,17 +146,6 @@ func runGit(ctx context.Context, dir string, args, env []string, out io.Writer) 
 	cmd.Stdout = out
 	cmd.Stderr = out
 	return cmd.Run()
-}
-
-// gitAuthEnv builds the git config environment for an installation token.
-// The token is sent as an HTTP header and is never written to disk or argv.
-func gitAuthEnv(token string) []string {
-	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-	return []string{
-		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http.extraheader",
-		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
-	}
 }
 
 // sanitizeRepoURL removes embedded credentials and normalizes GitHub SSH URLs
@@ -202,9 +199,16 @@ func (r *redactingWriter) Write(p []byte) (int, error) {
 	if r.secret != "" {
 		s = strings.ReplaceAll(s, r.secret, "[REDACTED]")
 	}
-	s = urlCredentialPattern.ReplaceAllString(s, "${1}[REDACTED]@")
-	s = headerPattern.ReplaceAllString(s, "${1}[REDACTED]")
-	s = tokenPattern.ReplaceAllString(s, "[REDACTED]")
+	s = scrubLogLine(s)
 	_, err := io.WriteString(r.w, s)
 	return len(p), err
+}
+
+// scrubLogLine removes credential URLs and common token shapes from any line
+// that reaches the job log stream. It is safe to apply more than once.
+func scrubLogLine(line string) string {
+	line = urlCredentialPattern.ReplaceAllString(line, "${1}[REDACTED]@")
+	line = headerPattern.ReplaceAllString(line, "${1}[REDACTED]")
+	line = tokenPattern.ReplaceAllString(line, "[REDACTED]")
+	return line
 }

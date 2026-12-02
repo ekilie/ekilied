@@ -147,7 +147,7 @@ func (lb *LogBatcher) nextSeqLocked() uint64 {
 func (lb *LogBatcher) appendLineLocked(stream, level, source, line string) {
 	lb.lines = append(lb.lines, dtos.LogLine{
 		Stream:    stream,
-		Line:      line,
+		Line:      scrubLogLine(line),
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Sequence:  lb.nextSeqLocked(),
 		Level:     level,

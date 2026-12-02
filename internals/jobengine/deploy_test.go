@@ -3,6 +3,9 @@ package jobengine
 import (
 	"bytes"
 	"encoding/base64"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -63,22 +66,108 @@ func TestSanitizeRepoURL(t *testing.T) {
 	}
 }
 
-func TestGitAuthEnvDoesNotExposeRawToken(t *testing.T) {
+func TestGitAuthUsesAskPassWithoutTokenInEnv(t *testing.T) {
 	const token = "ghs_exampletokenvalue1234567890"
-	env := gitAuthEnv(token)
-	if len(env) != 3 {
-		t.Fatalf("auth env length = %d, want 3", len(env))
+	auth, err := newGitAuth("https://github.com/owner/repo.git", token, true)
+	if err != nil {
+		t.Fatalf("newGitAuth: %v", err)
 	}
-	joined := strings.Join(env, "\n")
+	defer auth.cleanup()
+
+	joined := strings.Join(auth.Env, "\n")
 	if strings.Contains(joined, token) {
-		t.Error("raw token must not appear in git environment")
+		t.Error("raw token must not appear in the git environment")
 	}
-	encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-	if !strings.Contains(joined, encoded) {
-		t.Error("base64 credential missing from git environment")
+	if !strings.Contains(auth.URL, "x-access-token@github.com") {
+		t.Fatalf("auth URL = %q, want the x-access-token username", auth.URL)
 	}
-	if !strings.Contains(joined, "http.extraheader") {
-		t.Error("http.extraheader config key missing")
+	if strings.Contains(auth.URL, token) {
+		t.Fatalf("auth URL contains the token: %q", auth.URL)
+	}
+
+	var script string
+	for _, env := range auth.Env {
+		if strings.HasPrefix(env, "GIT_ASKPASS=") {
+			script = strings.TrimPrefix(env, "GIT_ASKPASS=")
+		}
+	}
+	if script == "" {
+		t.Fatal("GIT_ASKPASS is missing")
+	}
+
+	scriptInfo, err := os.Stat(script)
+	if err != nil {
+		t.Fatalf("stat askpass: %v", err)
+	}
+	if got := scriptInfo.Mode().Perm(); got != 0700 {
+		t.Fatalf("askpass mode = %o, want 700", got)
+	}
+
+	tokenPath := filepath.Join(filepath.Dir(script), "token")
+	tokenInfo, err := os.Stat(tokenPath)
+	if err != nil {
+		t.Fatalf("stat token file: %v", err)
+	}
+	if got := tokenInfo.Mode().Perm(); got != 0600 {
+		t.Fatalf("token file mode = %o, want 600", got)
+	}
+
+	out, err := exec.Command("/bin/sh", script).Output()
+	if err != nil {
+		t.Fatalf("run askpass: %v", err)
+	}
+	if string(out) != token {
+		t.Fatalf("askpass output = %q, want the token", out)
+	}
+
+	dir := filepath.Dir(script)
+	auth.cleanup()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("askpass dir still exists after cleanup: %v", err)
+	}
+}
+
+func TestGitAuthSkipsNonGitHubHosts(t *testing.T) {
+	const token = "ghs_exampletokenvalue1234567890"
+	auth, err := newGitAuth("https://gitlab.com/owner/repo.git", token, false)
+	if err != nil {
+		t.Fatalf("newGitAuth: %v", err)
+	}
+	defer auth.cleanup()
+	if auth.URL != "https://gitlab.com/owner/repo.git" {
+		t.Fatalf("auth URL = %q, want the clean URL", auth.URL)
+	}
+	if len(auth.Env) != 0 {
+		t.Fatalf("env = %v, want empty for a non-GitHub host", auth.Env)
+	}
+}
+
+func TestGitAuthWithoutTokenLeavesURLClean(t *testing.T) {
+	auth, err := newGitAuth("https://github.com/owner/repo.git", "", true)
+	if err != nil {
+		t.Fatalf("newGitAuth: %v", err)
+	}
+	defer auth.cleanup()
+	if auth.URL != "https://github.com/owner/repo.git" || len(auth.Env) != 0 {
+		t.Fatalf("auth = %+v, want a clean URL and no env", auth)
+	}
+}
+
+func TestScrubLogLineHidesCredentialShapes(t *testing.T) {
+	const token = "ghs_exampletokenvalue1234567890"
+	lines := []string{
+		"fatal: unable to access 'https://x-access-token:" + token + "@github.com/o/r.git/'",
+		"Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)),
+		"plain " + token + " token",
+	}
+	for _, line := range lines {
+		got := scrubLogLine(line)
+		if strings.Contains(got, token) {
+			t.Fatalf("scrubbed line leaked token: %s", got)
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Fatalf("scrubbed line missing marker: %s", got)
+		}
 	}
 }
 
