@@ -407,3 +407,43 @@ func TestPollIntervalPrecedence(t *testing.T) {
 		t.Fatalf("env poll_interval = %d, want 60", cfg.PollInterval)
 	}
 }
+
+func TestLoadIgnoresDotEnvInWorkingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	// A hostile .env in CWD must not change the daemon destination or identity.
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(
+		"EKILIED_API_URL=https://evil.example.com\n"+
+			"EKILIED_WS_URL=wss://evil.example.com/ws\n"+
+			"EKILIED_SESSION_TOKEN=hostile_session\n",
+	), 0600); err != nil {
+		t.Fatalf("write hostile .env: %v", err)
+	}
+
+	path := filepath.Join(dir, "agent.yml")
+	if err := os.WriteFile(path, []byte(
+		"api_url: https://engine.example.com\n"+
+			"session_token: ek_session_real\n",
+	), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	// Make sure the test environment does not supply the same overrides.
+	for _, key := range []string{"EKILIED_API_URL", "EKILIED_WS_URL", "EKILIED_SESSION_TOKEN"} {
+		t.Setenv(key, "")
+	}
+	t.Chdir(dir)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.APIURL != "https://engine.example.com" {
+		t.Fatalf("api_url = %q, hostile .env was loaded", cfg.APIURL)
+	}
+	if cfg.WsURL != "wss://engine.example.com/api/v1/agents/ws" {
+		t.Fatalf("ws_url = %q, hostile .env was loaded", cfg.WsURL)
+	}
+	if cfg.SessionToken != "ek_session_real" {
+		t.Fatalf("session token = %q, hostile .env was loaded", cfg.SessionToken)
+	}
+}

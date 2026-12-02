@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joho/godotenv"
 	"gopkg.in/yaml.v3"
 )
 
@@ -163,9 +162,12 @@ func (c *Config) SetDefaults() {
 
 // Load reads config from a YAML file, then applies env vars and options.
 // The config file is optional: all settings can come from flags or env vars.
+//
+// Dotenv files are deliberately not loaded. The daemon runs as root, so a
+// .env in the current working directory must never be able to override the
+// control plane URL or identity. Production env vars come from systemd
+// (Environment= or EnvironmentFile=), which is explicit and auditable.
 func Load(path string, opts ...ConfigOption) (*Config, error) {
-	_ = godotenv.Load()
-
 	cfg := Defaults()
 
 	// 1. Load from YAML file if it exists
