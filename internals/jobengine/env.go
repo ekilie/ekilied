@@ -62,10 +62,5 @@ func writeEnvContent(siteName string, params map[string]any) error {
 		return err
 	}
 
-	parentDir := filepath.Dir(envFilePath)
-	if err := os.MkdirAll(parentDir, 0755); err != nil {
-		return fmt.Errorf("mkdir env dir: %w", err)
-	}
-
-	return os.WriteFile(envFilePath, []byte(content), 0644)
+	return writeSecretFile(envFilePath, []byte(content))
 }

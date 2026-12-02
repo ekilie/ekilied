@@ -40,16 +40,16 @@ func writeEnvFile(siteName string, params map[string]any) error {
 	for k, v := range env {
 		buf = append(buf, fmt.Appendf(nil, "%s=%v\n", k, v)...)
 	}
-	return os.WriteFile(envPath, buf, 0644)
+	return writeSecretFile(envPath, buf)
 }
 
 // cloneRepo clones or pulls a git repository into the site's "current" directory.
 //
-// Authentication is passed to git through environment config
-// (GIT_CONFIG_COUNT + http.extraheader) so the installation token never lands
-// in .git/config, process arguments, or git output. The remote is always kept
-// as the clean URL, which also repairs checkouts created by older agents that
-// embedded an expiring token in origin.
+// Authentication is passed to git through a GIT_ASKPASS helper (see
+// newGitAuth), so the installation token never lands in .git/config, process
+// arguments, or git output. The remote is always kept as the clean URL, which
+// also repairs checkouts created by older agents that embedded an expiring
+// token in origin.
 func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSHA string, lb *LogBatcher) error {
 	cleanURL, isGitHub, err := sanitizeRepoURL(repoURL)
 	if err != nil {

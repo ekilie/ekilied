@@ -719,18 +719,24 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 			if _, err := os.Stat(envPath); os.IsNotExist(err) {
 				logf("[deploy] copying env.example to .env...")
 				if data, readErr := os.ReadFile(envExamplePath); readErr == nil {
-					os.WriteFile(envPath, data, 0644)
+					if writeErr := writeSecretFile(envPath, data); writeErr != nil {
+						return fmt.Errorf("copy env.example: %w", writeErr)
+					}
 				}
 			}
 		}
 	}
 
 	// Write .env from control plane params
-	writeEnvFile(siteName, params)
+	if err := writeEnvFile(siteName, params); err != nil {
+		return fmt.Errorf("write env: %w", err)
+	}
 
-	// Write deploy script to file
+	// Write deploy script to file. It can embed tokens, so it is 0700.
 	scriptPath := filepath.Join(dir, ".ekilie-deploy")
-	os.WriteFile(scriptPath, []byte(deployScript), 0755)
+	if err := writeExecutableFile(scriptPath, []byte(deployScript)); err != nil {
+		return fmt.Errorf("write deploy script: %w", err)
+	}
 
 	// Run the deploy script from repo root
 	logf("[deploy] running deploy script...")

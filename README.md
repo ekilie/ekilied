@@ -64,6 +64,21 @@ Job logs are scrubbed for credential URLs, authorization headers, and common tok
 
 Non-GitHub private hosts are not authenticated by the platform today. Use a public URL or configure credentials outside the platform. SSH remotes are passed through as provided.
 
+### File permissions and atomic writes
+
+Site files live under `/opt/ekilie/sites/<site>` in directories created `0755` and owned by root. Files that can contain secrets are owner-only:
+
+| File | Mode | Purpose |
+| --- | --- | --- |
+| `.env` | `0600` | app env vars, DB passwords, API keys |
+| copied `env.example` | `0600` | starting `.env` content |
+| `.ekilie-deploy` | `0700` | deploy script that can embed tokens |
+| nginx vhost | `0644` | public config, read by nginx |
+
+Secret and config writes go through `writeFileAtomic`: the daemon writes to a private temporary file in the same directory, fsyncs it, renames it into place, and fsyncs the parent directory. A crash mid-write leaves the previous file intact instead of a truncated `.env` or deploy script.
+
+The daemon currently runs as root and all site files are root-owned. Any future privilege separation must move `.env` and the deploy script to the site user and keep their modes at `0600` and `0700`; do not relax them to make a site process work.
+
 ### Session lifecycle
 
 - `ekilied --setup` registers once and writes `agent_id` and `session_token` into `/etc/ekilie/agent.yml`.
