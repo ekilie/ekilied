@@ -176,6 +176,8 @@ update_check_interval: 86400
 
 `EKILIED_API_URL`, `EKILIED_WS_URL`, `EKILIED_SERVER_ID`, `EKILIED_SESSION_TOKEN`, `EKILIED_REGISTRATION_TOKEN`, `EKILIED_DB_PATH`, `EKILIED_DATA_DIR`, `EKILIED_LOG_DIR`, `EKILIED_SOCKET_PATH`, `EKILIED_LOG_LEVEL`, `EKILIED_POLL_INTERVAL`, `EKILIED_HEARTBEAT_INTERVAL`, `EKILIED_AUTO_UPDATE`, `EKILIED_UPDATE_INTERVAL`.
 
+The daemon reads these from the process environment only. It does not load a `.env` file from its working directory, so a site checkout cannot override `EKILIED_API_URL` or `EKILIED_SESSION_TOKEN` if the daemon is restarted with that directory as its CWD. In production, set them through systemd with `Environment=` or `EnvironmentFile=/etc/ekilie/agent.env`, which keeps the source explicit and auditable.
+
 ### Key defaults
 
 | Setting | Default |
