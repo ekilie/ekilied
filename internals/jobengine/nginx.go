@@ -53,12 +53,7 @@ func writeNginxConfig(ctx context.Context, out io.Writer, siteName, nginxConfig 
 	hadPrevious := readErr == nil
 
 	// Write through a temp file so nginx never reads a half-written config.
-	tmp := path + ".tmp"
-	if err := writeFile(tmp, nginxConfig); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	if err := writeFileAtomic(path, []byte(nginxConfig), 0644); err != nil {
 		return err
 	}
 

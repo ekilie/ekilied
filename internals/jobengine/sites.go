@@ -131,9 +131,13 @@ func runSiteCommand(ctx context.Context, siteName string, params map[string]any,
 		return err
 	}
 	parentDir := filepath.Dir(envPath)
-	os.MkdirAll(parentDir, 0755)
+	if err := os.MkdirAll(parentDir, 0755); err != nil {
+		return fmt.Errorf("mkdir env dir: %w", err)
+	}
 	if _, err := os.Stat(envPath); os.IsNotExist(err) {
-		os.WriteFile(envPath, []byte{}, 0644)
+		if err := writeSecretFile(envPath, nil); err != nil {
+			return fmt.Errorf("create empty .env: %w", err)
+		}
 	}
 
 	command, _ := params["command"].(string)

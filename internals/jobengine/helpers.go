@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -78,11 +77,6 @@ func truncateError(s string, max int) string {
 		return s
 	}
 	return s[:max] + "...(truncated)"
-}
-
-// writeFile writes content to a file with 0644 permissions.
-func writeFile(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0644)
 }
 
 // stringSliceParam converts a JSON job parameter into a bounded string slice.
