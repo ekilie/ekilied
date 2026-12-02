@@ -402,7 +402,13 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				log.Printf("[ws] [ts=%s] job_full unmarshal error: %v", t, err)
 				continue
 			}
-			log.Printf("[ws] [ts=%s] job_full: id=%d action=%s params=%+v", t, job.JobID, job.Action, job.Params)
+			log.Printf(
+				"[ws] [ts=%s] job_full: id=%d action=%s %s",
+				t,
+				job.JobID,
+				job.Action,
+				jobParamKeyList(job.Params),
+			)
 			if c.onJobFull != nil {
 				go c.onJobFull(c.rootCtx, job.JobID, job.Action, job.Params)
 			} else {
@@ -666,16 +672,14 @@ func (c *WSClient) StreamLogs(ctx context.Context, jobID uint, lines []dtos.LogL
 // CompleteJob marks a job as completed (success or failed) via POST /agents/jobs/:id/complete.
 func (c *WSClient) CompleteJob(ctx context.Context, jobID uint, status, errorMsg, step string, result any) error {
 	t := ts()
-	var resultPreview string
-	if result != nil {
-		b, _ := json.Marshal(result)
-		if len(b) > 200 {
-			resultPreview = string(b[:200]) + "..."
-		} else {
-			resultPreview = string(b)
-		}
-	}
-	log.Printf("[http] [ts=%s] completing job %d: status=%s step=%s result=%s", t, jobID, status, step, resultPreview)
+	log.Printf(
+		"[http] [ts=%s] completing job %d: status=%s step=%s %s",
+		t,
+		jobID,
+		status,
+		step,
+		resultKeyList(result),
+	)
 	body, _ := json.Marshal(dtos.CompleteJobRequest{
 		Status: status, Error: errorMsg, Step: step, Result: result,
 	})
