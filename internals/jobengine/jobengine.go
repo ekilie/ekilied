@@ -42,6 +42,23 @@ var ErrJobAlreadyClaimed = errors.New("job already claimed")
 // poll loop to redeliver.
 var claimTimeout = 10 * time.Second
 
+// defaultJobTimeout is the hard ceiling for a job when the control plane does
+// not send a smaller value. It is a variable so tests can shorten it.
+var defaultJobTimeout = 30 * time.Minute
+
+// effectiveJobTimeout applies the per-job timeout with the global ceiling. A
+// missing or non-positive value uses the ceiling.
+func effectiveJobTimeout(seconds int) time.Duration {
+	if seconds <= 0 {
+		return defaultJobTimeout
+	}
+	timeout := time.Duration(seconds) * time.Second
+	if timeout > defaultJobTimeout {
+		return defaultJobTimeout
+	}
+	return timeout
+}
+
 // ── Deploy lock (per-site) ──────────────────────────────────────────
 
 // DeployLock ensures only one deploy runs per site at a time.
@@ -338,7 +355,7 @@ func (e *JobEngine) HandleJobTrigger(ctx context.Context, jobID uint) {
 
 	// job.Params is already a decoded map; pass it through so it is never
 	// marshaled and unmarshaled again.
-	e.Execute(ctx, job.ID, job.Action, job.Params)
+	e.ExecuteWithTimeout(ctx, job.ID, job.Action, job.Params, job.Timeout)
 }
 
 // HandleJobTriggerFull is the entry point when a full job payload arrives via
@@ -349,6 +366,12 @@ func (e *JobEngine) HandleJobTrigger(ctx context.Context, jobID uint) {
 //
 // The caller runs this in a goroutine (the WS dispatcher already does).
 func (e *JobEngine) HandleJobTriggerFull(ctx context.Context, jobID uint, action string, params map[string]any) {
+	e.HandleJobTriggerFullWithTimeout(ctx, jobID, action, params, 0)
+}
+
+// HandleJobTriggerFullWithTimeout is HandleJobTriggerFull with the timeout
+// carried by the job_full WebSocket payload.
+func (e *JobEngine) HandleJobTriggerFullWithTimeout(ctx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int) {
 	if !e.markDispatched(jobID) {
 		log.Printf("job %d already dispatched, skipping duplicate trigger", jobID)
 		return
@@ -367,12 +390,25 @@ func (e *JobEngine) HandleJobTriggerFull(ctx context.Context, jobID uint, action
 	}
 
 	// The received params are already decoded; pass them straight through.
-	e.Execute(ctx, jobID, action, params)
+	e.ExecuteWithTimeout(ctx, jobID, action, params, timeoutSeconds)
 }
 
-// Execute runs a job action with the given parameters.
+// Execute runs a job action with the default timeout.
 func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, params map[string]any) {
-	log.Printf("executing job %d: action=%s", jobID, action)
+	e.ExecuteWithTimeout(ctx, jobID, action, params, 0)
+}
+
+// ExecuteWithTimeout runs a job action with a bounded context. The control
+// plane timeout is capped by defaultJobTimeout; a missing value uses the cap.
+// Completion reporting uses a context detached from the job deadline so a
+// timed-out job can still report why it failed.
+func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int) {
+	timeout := effectiveJobTimeout(timeoutSeconds)
+	jobCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	notifyCtx := context.WithoutCancel(ctx)
+
+	log.Printf("executing job %d: action=%s timeout=%s", jobID, action, timeout)
 
 	// Dedup: skip if this job is already being executed
 	if _, loaded := e.active.LoadOrStore(jobID, struct{}{}); loaded {
@@ -387,7 +423,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	// Acquire semaphore slot (blocks if at capacity)
 	select {
 	case e.semaphore <- struct{}{}:
-	case <-ctx.Done():
+	case <-jobCtx.Done():
 		log.Printf("job %d cancelled while waiting for semaphore", jobID)
 		return
 	}
@@ -402,7 +438,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	var lb *LogBatcher
 	defer func() {
 		if r := recover(); r != nil {
-			e.reportJobPanic(ctx, jobID, action, lb, r)
+			e.reportJobPanic(notifyCtx, jobID, action, lb, r)
 		}
 		if lb != nil {
 			lb.Close()
@@ -416,6 +452,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	writeLog := func(format string, args ...any) {
 		lb.Writef("info", "system", format, args...)
 	}
+	writeLog("[timeout] job limit %s", timeout)
 
 	// Reject params that would reach filesystem paths, nginx config
 	// filenames, or supervisor program names before any work starts. Path
@@ -423,7 +460,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	if err := validateActionParams(action, params); err != nil {
 		writeLog("[error] %v", err)
 		lb.flushNow()
-		if cerr := e.client.CompleteJob(ctx, jobID, "failed", err.Error(), action, nil); cerr != nil {
+		if cerr := e.client.CompleteJob(notifyCtx, jobID, "failed", err.Error(), action, nil); cerr != nil {
 			log.Printf("complete job %d failed: %v", jobID, cerr)
 		}
 		return
@@ -435,37 +472,37 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	switch action {
 	case "site_create":
 		writeLog("[site] creating site %s...", siteName)
-		execErr = createSite(ctx, lb, siteName, params, writeLog)
+		execErr = createSite(jobCtx, lb, siteName, params, writeLog)
 
 	case "site_delete":
 		writeLog("[site] deleting site %s...", siteName)
 		cleanupSupervisorForSite(siteName)
-		if err := removeNginxConfig(ctx, lb, siteName); err != nil {
+		if err := removeNginxConfig(jobCtx, lb, siteName); err != nil {
 			writeLog("[site] warning: could not remove nginx config: %v", err)
 		}
 		execErr = removeSiteDir(siteName)
 
 	case "site_sync":
 		writeLog("[sync] syncing site %s...", siteName)
-		execErr = e.syncSite(ctx, siteName, params, lb, writeLog)
+		execErr = e.syncSite(jobCtx, siteName, params, lb, writeLog)
 
 	case "command":
 		writeLog("[command] running on %s...", siteName)
-		execErr = runSiteCommand(ctx, siteName, params, lb)
+		execErr = runSiteCommand(jobCtx, siteName, params, lb)
 
 	case "install_nginx":
 		writeLog("[system] installing nginx...")
-		execErr = installNginx(ctx, lb)
+		execErr = installNginx(jobCtx, lb)
 
 	case "install_node":
-		execErr = installNode(ctx, lb, writeLog)
+		execErr = installNode(jobCtx, lb, writeLog)
 
 	case "install_bun":
-		execErr = installBun(ctx, lb, writeLog)
+		execErr = installBun(jobCtx, lb, writeLog)
 
 	case "deploy":
 		writeLog("[deploy] deploying %s...", siteName)
-		execErr = e.runDeployScript(ctx, siteName, params, lb, writeLog)
+		execErr = e.runDeployScript(jobCtx, siteName, params, lb, writeLog)
 
 	case "read_env":
 		writeLog("[env] reading .env for %s...", siteName)
@@ -475,7 +512,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 		} else {
 			writeLog("[env] .env read successfully (%d bytes)", len(content))
 			lb.flushNow()
-			if err := e.client.CompleteJob(ctx, jobID, "success", "", action, map[string]string{"content": content}); err != nil {
+			if err := e.client.CompleteJob(notifyCtx, jobID, "success", "", action, map[string]string{"content": content}); err != nil {
 				log.Printf("complete job %d failed: %v", jobID, err)
 			}
 			return
@@ -490,7 +527,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 
 	case "site_raw_nginx":
 		rawCfg, _ := params["raw_config"].(string)
-		execErr = writeNginxConfig(ctx, lb, siteName, rawCfg)
+		execErr = writeNginxConfig(jobCtx, lb, siteName, rawCfg)
 
 	case "read_nginx_config":
 		writeLog("[nginx] reading config for %s...", siteName)
@@ -500,7 +537,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 		} else {
 			writeLog("[nginx] config read successfully")
 			lb.flushNow()
-			if err := e.client.CompleteJob(ctx, jobID, "success", "", action, map[string]string{"config": config}); err != nil {
+			if err := e.client.CompleteJob(notifyCtx, jobID, "success", "", action, map[string]string{"config": config}); err != nil {
 				log.Printf("complete job %d failed: %v", jobID, err)
 			}
 			return
@@ -509,14 +546,14 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	case "ssl_issue":
 		domain, _ := params["domain"].(string)
 		writeLog("[ssl] issuing certificate for %s...", domain)
-		sslResult, sslErr := issueSSL(ctx, lb, siteName, params)
+		sslResult, sslErr := issueSSL(jobCtx, lb, siteName, params)
 		if sslErr != nil {
 			execErr = sslErr
 			break
 		}
 		writeLog("[ssl] certificate issued and installed for %s", domain)
 		lb.flushNow()
-		if err := e.client.CompleteJob(ctx, jobID, "success", "", action, sslResult); err != nil {
+		if err := e.client.CompleteJob(notifyCtx, jobID, "success", "", action, sslResult); err != nil {
 			log.Printf("complete job %d failed: %v", jobID, err)
 		}
 		return
@@ -564,7 +601,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 			hosts = []string{"github.com"}
 		}
 		writeLog("[dns] checking resolution for %s...", strings.Join(hosts, ", "))
-		result, dnsErr := dnsrepair.Repair(ctx, force, hosts)
+		result, dnsErr := dnsrepair.Repair(jobCtx, force, hosts)
 		jobResult = result
 		if dnsErr != nil {
 			writeLog("[dns] repair failed: %v", dnsErr)
@@ -578,11 +615,11 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	case "service_restart":
 		service, _ := params["service"].(string)
 		writeLog("[service] restarting %s...", service)
-		execErr = restartService(ctx, lb, jobID, service)
+		execErr = restartService(jobCtx, lb, jobID, service)
 
 	case "daemon_install_supervisor":
 		writeLog("[daemon] installing supervisor...")
-		execErr = installSupervisor(ctx, lb)
+		execErr = installSupervisor(jobCtx, lb)
 
 	case "daemon_create":
 		name, _ := params["name"].(string)
@@ -596,10 +633,10 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 
 	case "daemon_restart":
 		name, _ := params["name"].(string)
-		execErr = restartSupervisorProgram(ctx, lb, siteName, name)
+		execErr = restartSupervisorProgram(jobCtx, lb, siteName, name)
 
 	case "diagnostics":
-		e.runDiagnostics(ctx, jobID, action, lb, writeLog)
+		e.runDiagnostics(jobCtx, jobID, action, lb, writeLog)
 		return
 
 	case "self_update":
@@ -625,7 +662,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 		// Binary replaced. finishSelfUpdate reports success and restarts so
 		// the new binary takes effect. A restart failure is a job failure:
 		// the old binary is still running and the update was not applied.
-		if err := e.finishSelfUpdate(ctx, jobID, action, lb, writeLog); err != nil {
+		if err := e.finishSelfUpdate(jobCtx, jobID, action, lb, writeLog); err != nil {
 			execErr = err
 			break
 		}
@@ -633,6 +670,11 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 
 	default:
 		execErr = fmt.Errorf("unknown action: %s", action)
+	}
+
+	if jobCtx.Err() == context.DeadlineExceeded {
+		writeLog("[timeout] job exceeded %s, process group killed", timeout)
+		execErr = fmt.Errorf("timeout after %s", timeout)
 	}
 
 	status := "success"
@@ -648,7 +690,7 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	writeLog("[complete] %s", status)
 	lb.flushNow()
 
-	if err := e.client.CompleteJob(ctx, jobID, status, errMsg, action, jobResult); err != nil {
+	if err := e.client.CompleteJob(notifyCtx, jobID, status, errMsg, action, jobResult); err != nil {
 		log.Printf("complete job %d failed: %v", jobID, err)
 	}
 }
@@ -745,6 +787,7 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 		workDir = dir
 	}
 	cmd := exec.CommandContext(ctx, "/bin/bash", scriptPath)
+	prepareCommand(cmd)
 	cmd.Dir = workDir
 	cmd.Stdout = lb
 	cmd.Stderr = lb

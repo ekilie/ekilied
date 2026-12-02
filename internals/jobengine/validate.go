@@ -8,14 +8,15 @@ import (
 )
 
 const (
-	// sitesRoot is where every site directory lives. Nothing site-scoped may
-	// resolve outside it.
-	sitesRoot = "/opt/ekilie/sites"
 	// nginxSitesAvailable holds one config file per site.
 	nginxSitesAvailable = "/etc/nginx/sites-available"
 	// supervisorConfDir holds one program config per site daemon.
 	supervisorConfDir = "/etc/supervisor/conf.d"
 )
+
+// sitesRoot is where every site directory lives. Nothing site-scoped may
+// resolve outside it. It is a variable so tests can point it at a temp dir.
+var sitesRoot = "/opt/ekilie/sites"
 
 // validSiteName matches lowercase alphanumeric names with dashes, starting
 // with an alphanumeric, up to 63 characters. It is the only shape allowed to

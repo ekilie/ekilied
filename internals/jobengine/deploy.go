@@ -139,6 +139,7 @@ func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSH
 // runGit executes git with the supplied environment and a redacting writer.
 func runGit(ctx context.Context, dir string, args, env []string, out io.Writer) error {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	prepareCommand(cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}

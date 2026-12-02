@@ -85,6 +85,10 @@ The daemon currently runs as root and all site files are root-owned. Any future 
 - Starting the daemon with a registration token instead of `--setup` performs in-process registration and writes the session back to the config file atomically with mode `0600`.
 - On startup, when the config has no session token but the local SQLite database has a saved identity, the agent resumes that identity instead of attempting a re-registration. Registration tokens are single use on the control plane, so this prevents a stranded agent after a restart.
 
+## Job execution limits
+
+Every job runs under a bounded context. The control plane `timeout` is honored when present and capped at 30 minutes; a missing value uses the 30 minute cap. The limit is logged as `[timeout] job limit ...`, and a job that exceeds it fails with `timeout after ...`. Commands run in their own process group, so a timeout kills shell-spawned grandchildren instead of leaving them behind.
+
 ## Actions
 
 | Action | Description |

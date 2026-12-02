@@ -45,7 +45,7 @@ type JobHandler func(ctx context.Context, jobID uint)
 
 // JobFullHandler is the callback for when a full job payload arrives via WebSocket.
 // The agent can start executing immediately without an HTTP claim round-trip.
-type JobFullHandler func(ctx context.Context, jobID uint, action string, params map[string]any)
+type JobFullHandler func(ctx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int)
 
 // Structured message types for WebSocket communication.
 // Using structs instead of map[string]any reduces heap allocations on every send.
@@ -444,9 +444,10 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 
 		case "job_full":
 			var job struct {
-				JobID  uint           `json:"job_id"`
-				Action string         `json:"action"`
-				Params map[string]any `json:"params"`
+				JobID   uint           `json:"job_id"`
+				Action  string         `json:"action"`
+				Params  map[string]any `json:"params"`
+				Timeout int            `json:"timeout"`
 			}
 			if err := json.Unmarshal(envelope.Payload, &job); err != nil {
 				log.Printf("[ws] [ts=%s] job_full unmarshal error: %v", t, err)
@@ -460,7 +461,7 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				jobParamKeyList(job.Params),
 			)
 			if c.onJobFull != nil {
-				go c.onJobFull(c.rootCtx, job.JobID, job.Action, job.Params)
+				go c.onJobFull(c.rootCtx, job.JobID, job.Action, job.Params, job.Timeout)
 			} else {
 				go c.onJob(c.rootCtx, job.JobID)
 			}

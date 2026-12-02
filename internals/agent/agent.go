@@ -45,8 +45,8 @@ func New(cfg *config.Config, db *gorm.DB) (*Ekilied, error) {
 
 	e.ws = NewWSClient(cfg, ctx, func(jobCtx context.Context, jobID uint) {
 		e.engine.HandleJobTrigger(jobCtx, jobID)
-	}, func(jobCtx context.Context, jobID uint, action string, params map[string]any) {
-		e.engine.HandleJobTriggerFull(jobCtx, jobID, action, params)
+	}, func(jobCtx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int) {
+		e.engine.HandleJobTriggerFullWithTimeout(jobCtx, jobID, action, params, timeoutSeconds)
 	})
 	e.engine = jobengine.NewJobEngine(e.ws)
 
