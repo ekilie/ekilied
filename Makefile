@@ -1,4 +1,4 @@
-.PHONY: all build build-all build-linux build-darwin clean test lint run \
+.PHONY: all build build-all build-linux build-darwin clean test lint vuln run \
         deps release release-all publish checksums
 
 # ── Variables ────────────────────────────────────────────────────────────────
@@ -38,6 +38,9 @@ test:
 
 lint:
 	go vet ./...
+
+vuln:
+	govulncheck ./...
 
 clean:
 	rm -rf $(BUILD_DIR)/

@@ -241,7 +241,7 @@ Installed locations:
 
 ## Build and test
 
-Requires Go 1.25 or newer. Builds use `CGO_ENABLED=0` (pure Go SQLite), `-trimpath`, and `-s -w`, with version and commit injected via `-ldflags`.
+Requires Go 1.26 or newer. Builds use `CGO_ENABLED=0` (pure Go SQLite), `-trimpath`, and `-s -w`, with version and commit injected via `-ldflags`.
 
 | Command | Description |
 |---|---|
@@ -249,6 +249,7 @@ Requires Go 1.25 or newer. Builds use `CGO_ENABLED=0` (pure Go SQLite), `-trimpa
 | `make dev` | Run with `go run ./cmd/ekilied` |
 | `make test` | `go test -race -count=1 ./...` |
 | `make lint` | `go vet ./...` |
+| `make vuln` | `govulncheck ./...` (install with `go install golang.org/x/vuln/cmd/govulncheck@latest`) |
 | `make build-all` | Cross-build Linux, macOS, and Windows |
 | `make build-linux` | Cross-build Linux amd64 and arm64, packaged as tarballs |
 | `make release` | Tag and publish a GitHub release with Linux amd64 and arm64 tarballs plus `checksums.txt` |
@@ -265,7 +266,9 @@ go build -ldflags "-X github.com/ekilie/ekilied/internals/config.Version=1.2.3 \
 
 ### Tests
 
-`make test` runs the suite with the race detector. Coverage currently includes the LogBatcher (batching, sequence, final flush), the restart paths (systemd and re-exec), the self-update concurrency guard, the startup update check, config parsing and session persistence, and session restore from the local database.
+`make test` runs the suite with the race detector. Coverage currently includes the LogBatcher (batching, sequence, final flush), the restart paths (systemd and re-exec), the self-update concurrency guard, the startup update check, config parsing and session persistence, session restore from the local database, and Docker list/log paths against a stub Engine API.
+
+CI runs build, vet, race tests, cross-builds, and `govulncheck ./...` on every push and pull request, plus a weekly scheduled vulnerability scan. Dependabot checks Go modules and GitHub Actions weekly.
 
 ## Project structure
 

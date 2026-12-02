@@ -7,17 +7,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // dockerService is the subset of DockerService used by the WS client.
 // Extracted as an interface so tests can substitute a fake without a Docker
 // daemon.
 type dockerService interface {
-	ListContainers(ctx context.Context) ([]types.Container, error)
+	ListContainers(ctx context.Context) ([]container.Summary, error)
 	StreamLogs(ctx context.Context, containerName string, tail int, logCh chan<- string) error
 	Close() error
 }
@@ -38,12 +37,16 @@ func NewDockerService(agent *Ekilied) (*DockerService, error) {
 	return &DockerService{cli: cli, agent: agent}, nil
 }
 
-func (s *DockerService) ListContainers(ctx context.Context) ([]types.Container, error) {
-	return s.cli.ContainerList(ctx, container.ListOptions{})
+func (s *DockerService) ListContainers(ctx context.Context) ([]container.Summary, error) {
+	result, err := s.cli.ContainerList(ctx, client.ContainerListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return result.Items, nil
 }
 
 func (s *DockerService) StreamLogs(ctx context.Context, containerName string, tail int, logCh chan<- string) error {
-	options := container.LogsOptions{
+	options := client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Follow:     true,
@@ -100,7 +103,7 @@ type containerInfo struct {
 	Uptime string   `json:"uptime,omitempty"`
 }
 
-func containerToInfo(c types.Container) containerInfo {
+func containerToInfo(c container.Summary) containerInfo {
 	ports := make([]string, 0, len(c.Ports))
 	for _, p := range c.Ports {
 		if p.PublicPort > 0 {
@@ -121,14 +124,14 @@ func containerToInfo(c types.Container) containerInfo {
 		id = id[:12]
 	}
 	uptime := ""
-	if c.State == "running" && c.Created > 0 {
+	if c.State == container.StateRunning && c.Created > 0 {
 		uptime = time.Since(time.Unix(c.Created, 0)).Round(time.Second).String()
 	}
 	return containerInfo{
 		ID:     id,
 		Name:   name,
 		Image:  c.Image,
-		State:  c.State,
+		State:  string(c.State),
 		Status: c.Status,
 		Ports:  ports,
 		Uptime: uptime,

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/docker/docker/api/types"
 	"github.com/ekilie/ekilied/internals/config"
+	"github.com/moby/moby/api/types/container"
 )
 
 // fakeDocker implements dockerService for tests. StreamLogs mimics a Docker
@@ -25,7 +25,7 @@ type streamCall struct {
 	tail      int
 }
 
-func (f *fakeDocker) ListContainers(ctx context.Context) ([]types.Container, error) {
+func (f *fakeDocker) ListContainers(ctx context.Context) ([]container.Summary, error) {
 	return nil, nil
 }
 
