@@ -148,6 +148,9 @@ func runSiteCommand(ctx context.Context, siteName string, params map[string]any,
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-c", command)
 	prepareCommand(cmd)
 	cmd.Dir = repoDir
+	// Shell commands see the same environment as deploys: .env plus PORT,
+	// SITE_NAME and HOME.
+	cmd.Env = siteRuntimeEnv(siteName, params)
 	cmd.Stdout = lb
 	cmd.Stderr = lb
 	return cmd.Run()
