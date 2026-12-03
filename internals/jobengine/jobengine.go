@@ -492,9 +492,11 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 	case "site_delete":
 		writeLog("[site] deleting site %s...", siteName)
 		cleanupSupervisorForSite(siteName)
+		stopSiteProcess(jobCtx, siteName, writeLog)
 		if err := removeNginxConfig(jobCtx, lb, siteName); err != nil {
 			writeLog("[site] warning: could not remove nginx config: %v", err)
 		}
+		deleteSiteCertificates(jobCtx, stringSliceParam(params["domains"]), writeLog)
 		execErr = removeSiteDir(siteName)
 
 	case "site_sync":
