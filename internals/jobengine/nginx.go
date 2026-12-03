@@ -20,6 +20,8 @@ const (
 	acmeWebroot = "/var/www/html"
 	// letsencryptLive holds one directory per certificate lineage.
 	letsencryptLive = "/etc/letsencrypt/live"
+	// nginxSitesEnabled holds symlinks to the enabled vhosts.
+	nginxSitesEnabled = "/etc/nginx/sites-enabled"
 )
 
 // installNginx installs nginx via apt.
@@ -58,7 +60,7 @@ func writeNginxConfig(ctx context.Context, out io.Writer, siteName, nginxConfig 
 	}
 
 	// Create symlink in sites-enabled (removes first to handle re-creates)
-	symlink := filepath.Join("/etc/nginx/sites-enabled", siteName)
+	symlink := filepath.Join(nginxSitesEnabled, siteName)
 	os.Remove(symlink)
 	if err := os.Symlink(path, symlink); err != nil {
 		restoreNginxConfig(path, symlink, previous, hadPrevious)
@@ -82,6 +84,9 @@ func writeNginxConfig(ctx context.Context, out io.Writer, siteName, nginxConfig 
 func restoreNginxConfig(path, symlink string, previous []byte, existed bool) {
 	if existed {
 		_ = os.WriteFile(path, previous, 0644)
+		if _, err := os.Lstat(symlink); err != nil {
+			_ = os.Symlink(path, symlink)
+		}
 	} else {
 		_ = os.Remove(path)
 		_ = os.Remove(symlink)
@@ -96,7 +101,7 @@ func removeNginxConfig(ctx context.Context, out io.Writer, siteName string) erro
 	if err != nil {
 		return err
 	}
-	symlink := filepath.Join("/etc/nginx/sites-enabled", siteName)
+	symlink := filepath.Join(nginxSitesEnabled, siteName)
 	hadConfig := false
 	if _, err := os.Stat(path); err == nil {
 		hadConfig = true
@@ -225,6 +230,37 @@ func siteVhostConfig(siteName, domain string, params map[string]any, withSSL boo
 	return generateSiteNginxConfig(siteName, domain, port, withSSL), nil
 }
 
+// vhostSnapshot captures a site's vhost so a failed certificate operation can
+// put the previous routing back exactly as it was.
+type vhostSnapshot struct {
+	path     string
+	symlink  string
+	previous []byte
+	existed  bool
+}
+
+// snapshotVhost records the site's current vhost, if any. It must be called
+// before the vhost is rewritten for a new domain so a failed issuance can undo
+// the rewrite.
+func snapshotVhost(siteName string) (*vhostSnapshot, error) {
+	path, err := nginxConfigPath(siteName)
+	if err != nil {
+		return nil, err
+	}
+	previous, readErr := os.ReadFile(path)
+	return &vhostSnapshot{
+		path:     path,
+		symlink:  filepath.Join(nginxSitesEnabled, siteName),
+		previous: previous,
+		existed:  readErr == nil,
+	}, nil
+}
+
+// restore puts the captured vhost back and reloads nginx.
+func (s *vhostSnapshot) restore() {
+	restoreNginxConfig(s.path, s.symlink, s.previous, s.existed)
+}
+
 // issueSSL obtains a certificate with certbot's webroot authenticator, then
 // writes our own TLS vhost. It deliberately does not use certbot's nginx
 // installer: that installer rewrites the vhost and fails when it cannot find a
@@ -241,6 +277,16 @@ func issueSSL(ctx context.Context, out io.Writer, siteName string, params map[st
 	}
 	email, _ := params["email"].(string)
 	email = strings.TrimSpace(email)
+
+	// The vhost is rewritten with the requested domain before certbot runs so
+	// the ACME challenge is served. Snapshot the current vhost first: if
+	// issuance fails, the rewrite must not outlive it. Without this rollback a
+	// typo in the domain took the site's real domain offline until SSL was
+	// re-issued for the correct name.
+	snapshot, err := snapshotVhost(siteName)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot nginx config: %w", err)
+	}
 
 	// Make sure the HTTP vhost exists and serves the ACME challenge before
 	// asking Let's Encrypt to validate. A missing vhost is a common reason
@@ -266,10 +312,14 @@ func issueSSL(ctx context.Context, out io.Writer, siteName string, params map[st
 	}
 	args = append(args, "-d", domain)
 	if err := run(ctx, out, "certbot", args...); err != nil {
+		fmt.Fprintf(out, "[ssl] issuance failed for %s, restoring the previous vhost\n", domain)
+		snapshot.restore()
 		return nil, fmt.Errorf("certbot: %w", err)
 	}
 
 	if !hasCertificate(domain) {
+		fmt.Fprintf(out, "[ssl] no certificate found for %s, restoring the previous vhost\n", domain)
+		snapshot.restore()
 		return nil, fmt.Errorf("certbot reported success but no certificate exists at %s", letsencryptLive)
 	}
 	// Certificates first issued through certbot's nginx installer carry
