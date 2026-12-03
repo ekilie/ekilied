@@ -69,6 +69,11 @@ type HeartbeatMetrics struct {
 	DNSCheckedAt string   `json:"dns_checked_at,omitempty"`
 	DNSError     string   `json:"dns_error,omitempty"`
 	DNSLatencyMS int64    `json:"dns_latency_ms,omitempty"`
+
+	// SSLDomains lists the Let's Encrypt lineages present on the host. It is
+	// always sent (empty slice included) so the control plane can tell "no
+	// certificates" apart from an older daemon that does not report them.
+	SSLDomains []string `json:"ssl_domains"`
 }
 
 type HeartbeatResponse struct {

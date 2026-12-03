@@ -50,7 +50,7 @@ func TestHeartbeatWSMessageWireFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("heartbeatWSMessage: %v", err)
 	}
-	want := `{"v":1,"type":"heartbeat","payload":{"agent_id":"agt_42","server_id":42,"ts":"2026-09-22T10:00:00Z","metrics":{"cpu_percent":12.5,"memory_percent":33.25,"disk_percent":50,"uptime_seconds":3600,"agent_version":"1.2.3","dns_ok":false}}}`
+	want := `{"v":1,"type":"heartbeat","payload":{"agent_id":"agt_42","server_id":42,"ts":"2026-09-22T10:00:00Z","metrics":{"cpu_percent":12.5,"memory_percent":33.25,"disk_percent":50,"uptime_seconds":3600,"agent_version":"1.2.3","dns_ok":false,"ssl_domains":null}}}`
 	if string(got) != want {
 		t.Fatalf("wire format changed:\n got: %s\nwant: %s", got, want)
 	}
