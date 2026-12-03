@@ -8,6 +8,7 @@ import (
 
 	"github.com/ekilie/ekilied/internals/config"
 	"github.com/ekilie/ekilied/internals/dtos"
+	"github.com/ekilie/ekilied/internals/jobengine"
 	"github.com/ekilie/ekilied/internals/models"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -81,6 +82,7 @@ func collectMetrics() dtos.HeartbeatMetrics {
 
 func (e *Ekilied) sendHeartbeat(ctx context.Context) error {
 	metrics := collectMetrics()
+	metrics.SSLDomains = jobengine.CertificateDomains()
 	health := e.DNSHealth()
 	metrics.DNSOK = health.OK
 	metrics.DNSResolvers = health.Resolvers

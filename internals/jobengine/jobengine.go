@@ -751,6 +751,9 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 	}
 	os.MkdirAll(dir, 0755)
 
+	// Put routing back when the vhost disappeared, before the script runs.
+	ensureDeployVhost(ctx, siteName, params, lb, logf)
+
 	deployScript, _ := params["deploy_script"].(string)
 	repoURL, _ := params["repository"].(string)
 	branch, _ := params["branch"].(string)
