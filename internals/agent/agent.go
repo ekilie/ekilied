@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -129,6 +130,13 @@ func (e *Ekilied) Start() error {
 	}
 
 	e.detectCapabilities()
+
+	// Serve a branded page for hosts that no site claims. Without an explicit
+	// catch-all, nginx answers unknown Host headers with the first loaded site,
+	// which would leak one tenant's content on another tenant's domain.
+	if err := jobengine.EnsureDefaultServer(e.ctx, os.Stderr); err != nil {
+		log.Printf("[default] catch-all vhost not installed: %v", err)
+	}
 
 	dockerSvc, err := NewDockerService(e)
 	if err == nil {

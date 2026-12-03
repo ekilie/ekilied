@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f2ede8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
+<title>Not configured | Ekilie Cloud</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#f2ede8;--fg:#0a0a0a;--card:#f8f5f0;--muted:#5f5a54;--muted-bg:#e3dfda;
+  --border:#b9b4ac;--dot:#c4c2b8;--accent:#ea580c;--accent-fg:#fff7ed;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0a0a0a;--fg:#f2ede8;--card:#111111;--muted:#a3a3a3;--muted-bg:#1a1a1a;
+    --border:#2e2e2e;--dot:#262626;--accent:#f97316;--accent-fg:#0a0a0a;
+  }
+}
+html{color-scheme:light dark}
+body{
+  min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+  background-color:var(--bg);
+  background-image:radial-gradient(circle,var(--dot) 1px,transparent 1px);
+  background-size:24px 24px;color:var(--fg);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
+  font-size:13px;line-height:1.5;-webkit-font-smoothing:antialiased;
+}
+::selection{background:var(--accent);color:var(--accent-fg)}
+a{color:inherit}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.page{width:100%;max-width:720px;display:flex;flex-direction:column;gap:14px}
+.bar{display:flex;align-items:center;gap:10px;min-height:38px;padding:8px 12px;border:2px solid var(--fg);background:var(--card)}
+.traffic{display:flex;align-items:center;gap:4px}
+.sq{width:8px;height:8px;flex:0 0 auto}
+.sq-accent{background:var(--accent)}
+.sq-fg{background:var(--fg)}
+.sq-outline{border:1px solid var(--fg)}
+.bar-label{font-size:10px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-meta{margin-left:auto;font-size:9px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+.hero{border:2px solid var(--fg);background:var(--card);padding:clamp(24px,6vw,40px)}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;margin-bottom:18px;font-size:10px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--accent)}
+.eyebrow::before{content:"";width:18px;height:2px;background:var(--accent)}
+h1{font-size:clamp(36px,8vw,64px);font-weight:800;line-height:.95;letter-spacing:-.04em;text-transform:uppercase;text-wrap:balance}
+.lede{max-width:56ch;margin-top:18px;font-size:12px;line-height:1.75;color:var(--muted)}
+.lede strong{color:var(--fg)}
+.status-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:24px}
+.status{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border:2px solid var(--fg);font-size:9px;font-weight:700;letter-spacing:.15em;text-transform:uppercase}
+.status-dot{width:7px;height:7px;background:var(--accent)}
+.version{padding:5px 9px;border:1px solid var(--border);font-size:9px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px}
+.card{border:2px solid var(--fg);background:var(--card)}
+.card-head{display:flex;align-items:center;gap:4px;padding:8px 12px;border-bottom:2px solid var(--fg);background:var(--muted-bg)}
+.card-label{margin-left:auto;font-size:9px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+.card-body{padding:18px;display:flex;flex-direction:column;gap:10px}
+.card-title{font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.card p{font-size:11px;line-height:1.7;color:var(--muted)}
+.card a{text-decoration:none;border-bottom:1px solid var(--accent)}
+.card a:hover{color:var(--accent)}
+.footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 0;font-size:9px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+.footer a{text-decoration:none;border-bottom:1px solid transparent}
+.footer a:hover{color:var(--fg);border-bottom-color:var(--accent)}
+@media (max-width:560px){body{padding:14px}.bar-meta{display:none}}
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="bar">
+    <span class="traffic" aria-hidden="true">
+      <span class="sq sq-accent"></span><span class="sq sq-fg"></span><span class="sq sq-outline"></span>
+    </span>
+    <span class="bar-label">Ekilie Cloud | 404</span>
+    <span class="bar-meta">unconfigured host</span>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow">No site matched this hostname</p>
+    <h1>Nothing here yet</h1>
+    <p class="lede">
+      This domain points at an Ekilie Cloud compute instance, but no site on it
+      serves this hostname. If the domain is yours, connect it to a site in your
+      dashboard. If it is not, you can head back to
+      <a href="https://ekilie.cloud">ekilie.cloud</a>.
+    </p>
+    <div class="status-row">
+      <span class="status"><span class="status-dot" aria-hidden="true"></span>No site matched</span>
+      <span class="version">HTTP 404</span>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="card" aria-label="Own this domain">
+      <div class="card-head">
+        <span class="traffic" aria-hidden="true">
+          <span class="sq sq-accent"></span><span class="sq sq-fg"></span><span class="sq sq-outline"></span>
+        </span>
+        <span class="card-label">own this domain?</span>
+      </div>
+      <div class="card-body">
+        <p class="card-title">Two steps</p>
+        <p>
+          1. Add the domain in the site settings of your
+          <a href="https://ekilie.cloud/dashboard">Ekilie dashboard</a>.<br>
+          2. Point an A record at the server's IP address.
+        </p>
+        <p>
+          SSL is issued automatically once DNS resolves to the instance.
+        </p>
+      </div>
+    </section>
+
+    <section class="card" aria-label="About Ekilie Cloud">
+      <div class="card-head">
+        <span class="traffic" aria-hidden="true">
+          <span class="sq sq-accent"></span><span class="sq sq-fg"></span><span class="sq sq-outline"></span>
+        </span>
+        <span class="card-label">about</span>
+      </div>
+      <div class="card-body">
+        <p class="card-title">Ekilie Cloud</p>
+        <p>
+          Compute instances, Git deploys, automatic SSL, and a dashboard that
+          keeps the boring parts boring.
+        </p>
+        <p><a href="https://ekilie.cloud">ekilie.cloud</a></p>
+      </div>
+    </section>
+  </div>
+
+  <footer class="footer">
+    <span>Ekilie Cloud</span>
+    <span>serve nothing unexpected</span>
+    <a href="https://ekilie.cloud">ekilie.cloud</a>
+  </footer>
+</main>
+</body>
+</html>

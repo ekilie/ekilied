@@ -47,6 +47,11 @@ func nginxConfigPath(siteName string) (string, error) {
 // restored and reloaded, so a bad deploy never leaves nginx unable to start
 // on the next boot or reload.
 func writeNginxConfig(ctx context.Context, out io.Writer, siteName, nginxConfig string) error {
+	// The catch-all must exist before the first site vhost is written, or that
+	// site becomes the de-facto default and serves unknown hostnames. Best
+	// effort: a failure here never blocks site configuration.
+	ensureDefaultServerIfMissing(ctx, out)
+
 	path, err := nginxConfigPath(siteName)
 	if err != nil {
 		return err
