@@ -96,3 +96,37 @@ func TestWorkerEnvironmentSection(t *testing.T) {
 		t.Fatal("empty env must produce an empty section")
 	}
 }
+
+func TestAugmentPathValue(t *testing.T) {
+	exist := map[string]bool{"/usr/local/go/bin": true, "/root/.cargo/bin": true}
+	exists := func(path string) bool { return exist[path] }
+
+	got := augmentPathValue("/usr/local/bin:/usr/bin", []string{"/usr/local/go/bin", "/missing/bin", "/root/.cargo/bin"}, exists)
+	want := "/usr/local/bin:/usr/bin:/usr/local/go/bin:/root/.cargo/bin"
+	if got != want {
+		t.Fatalf("augmentPathValue = %q, want %q", got, want)
+	}
+
+	// Already-present entries are not duplicated.
+	got = augmentPathValue("/usr/local/go/bin:/usr/bin", []string{"/usr/local/go/bin"}, exists)
+	if got != "/usr/local/go/bin:/usr/bin" {
+		t.Fatalf("augmentPathValue duplicated an entry: %q", got)
+	}
+}
+
+func TestAugmentEnvPath(t *testing.T) {
+	exists := func(path string) bool { return path == "/opt/toolchain/bin" }
+
+	env := augmentEnvPathWith([]string{"HOME=/root", "PATH=/usr/bin"}, []string{"/opt/toolchain/bin"}, exists)
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "PATH=/usr/bin:/opt/toolchain/bin") {
+		t.Fatalf("augmentEnvPath did not extend PATH: %v", env)
+	}
+
+	// A missing PATH entry is appended rather than dropped.
+	env = augmentEnvPathWith([]string{"HOME=/root"}, []string{"/opt/toolchain/bin"}, exists)
+	joined = strings.Join(env, "\n")
+	if !strings.Contains(joined, "PATH=/opt/toolchain/bin") {
+		t.Fatalf("augmentEnvPath did not add PATH: %v", env)
+	}
+}
