@@ -640,7 +640,11 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 		name, _ := params["name"].(string)
 		command, _ := params["command"].(string)
 		scale, _ := params["scale"].(float64)
-		execErr = createSupervisorConfig(siteName, name, command, int(scale), params)
+		if err := createSupervisorConfig(siteName, name, command, int(scale), params); err != nil {
+			execErr = err
+			break
+		}
+		jobResult = supervisorProgramResult(siteName, name)
 
 	case "daemon_delete":
 		name, _ := params["name"].(string)
@@ -648,7 +652,11 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 
 	case "daemon_restart":
 		name, _ := params["name"].(string)
-		execErr = restartSupervisorProgram(jobCtx, lb, siteName, name)
+		if err := restartSupervisorProgram(jobCtx, lb, siteName, name); err != nil {
+			execErr = err
+			break
+		}
+		jobResult = supervisorProgramResult(siteName, name)
 
 	case "diagnostics":
 		e.runDiagnostics(jobCtx, jobID, action, lb, writeLog)
