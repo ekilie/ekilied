@@ -51,6 +51,26 @@ func ensureUser(username string) {
 	exec.Command("useradd", "-r", "-s", "/bin/false", "-d", "/opt/ekilie", username).Run()
 }
 
+// supervisorProgramConfig renders a supervisor program block. Every key must
+// start at column 0: supervisor parses leading whitespace as a continuation of
+// the previous value, which once turned "command=sleep 300" followed by an
+// indented "directory=..." into a single broken command.
+func supervisorProgramConfig(progName, command, directory string, scale int, logDir, name, envSection string) string {
+	return fmt.Sprintf(`[program:%s]
+command=%s
+directory=%s
+user=ekilie
+numprocs=%d
+autostart=true
+autorestart=true
+stopwaitsecs=10
+startretries=3
+stdout_logfile=%s/%s.log
+stderr_logfile=%s/%s-error.log
+%s`, progName, command, directory, scale,
+		logDir, name, logDir, name, envSection)
+}
+
 // createSupervisorConfig writes a supervisor program config and reloads supervisor.
 func createSupervisorConfig(siteName, name, command string, scale int, params map[string]any) error {
 	if command == "" {
@@ -79,19 +99,9 @@ func createSupervisorConfig(siteName, name, command string, scale int, params ma
 	// deploy and command contract.
 	envSection := workerEnvironmentSection(workerRuntimeEnv(siteName, params))
 
-	conf := fmt.Sprintf(`[program:%s]
-command=%s
-	directory=%s/current
-user=ekilie
-numprocs=%d
-autostart=true
-autorestart=true
-stopwaitsecs=10
-startretries=3
-stdout_logfile=%s/%s.log
-stderr_logfile=%s/%s-error.log
-%s`, progName, command, dir, scale,
-		logDir, name, logDir, name, envSection)
+	conf := supervisorProgramConfig(
+		progName, command, filepath.Join(dir, "current"), scale, logDir, name, envSection,
+	)
 
 	if err := os.WriteFile(path, []byte(conf), 0644); err != nil {
 		return fmt.Errorf("write supervisor conf: %w", err)
