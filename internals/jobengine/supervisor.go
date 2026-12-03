@@ -58,7 +58,7 @@ func ensureUser(username string) {
 // indented "directory=..." into a single broken command.
 func supervisorProgramConfig(progName, command, directory string, scale int, logDir, name, envSection string) string {
 	return fmt.Sprintf(`[program:%s]
-command=%s
+command=/bin/bash -lc %s
 directory=%s
 user=ekilie
 numprocs=%d
@@ -68,7 +68,7 @@ stopwaitsecs=10
 startretries=3
 stdout_logfile=%s/%s.log
 stderr_logfile=%s/%s-error.log
-%s`, progName, command, directory, scale,
+%s`, progName, shellQuote(command), directory, scale,
 		logDir, name, logDir, name, envSection)
 }
 

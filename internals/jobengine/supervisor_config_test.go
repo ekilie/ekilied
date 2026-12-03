@@ -33,7 +33,7 @@ func TestSupervisorProgramConfigHasNoContinuationLines(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"command=sleep 300\n",
+		"command=/bin/bash -lc 'sleep 300'\n",
 		"directory=/opt/ekilie/sites/my-site/current\n",
 		"user=ekilie\n",
 		"numprocs=2\n",
@@ -61,7 +61,23 @@ func TestSupervisorProgramConfigOmitsEmptyEnvironment(t *testing.T) {
 		t.Fatalf("empty environment must not be written:\n%s", conf)
 	}
 	// The command must be exactly one line, without the following key glued on.
-	if !strings.Contains(conf, "command=php artisan queue:work\n") {
+	if !strings.Contains(conf, "command=/bin/bash -lc 'php artisan queue:work'\n") {
 		t.Fatalf("command line is malformed:\n%s", conf)
+	}
+}
+
+func TestSupervisorProgramConfigSupportsShellSyntax(t *testing.T) {
+	conf := supervisorProgramConfig(
+		"my-site-worker",
+		"while true; do echo worker; sleep 30; done",
+		"/opt/ekilie/sites/my-site/current",
+		1,
+		"/opt/ekilie/sites/my-site/logs",
+		"worker",
+		"",
+	)
+	want := "command=/bin/bash -lc 'while true; do echo worker; sleep 30; done'\n"
+	if !strings.Contains(conf, want) {
+		t.Fatalf("shell command was not wrapped for bash:\n%s", conf)
 	}
 }
