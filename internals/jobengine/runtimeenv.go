@@ -14,6 +14,71 @@ import (
 // proxied to 3000.
 const defaultSitePort = 3000
 
+// toolchainDirs are common install locations that provisioning writes but the
+// daemon's systemd PATH does not include. Go lands in /usr/local/go and is only
+// exported through /etc/profile.d, which services never source; rustup installs
+// into the root cargo directory. Only directories that exist are added, so a
+// server without a toolchain is unaffected.
+var toolchainDirs = []string{
+	"/usr/local/go/bin",
+	"/usr/local/cargo/bin",
+	"/root/.cargo/bin",
+}
+
+// augmentPathValue appends existing toolchain directories that are missing from
+// a PATH value, preserving the existing order and never duplicating an entry.
+func augmentPathValue(value string, dirs []string, exists func(string) bool) string {
+	parts := make([]string, 0, len(dirs)+1)
+	if value != "" {
+		parts = strings.Split(value, ":")
+	}
+	for _, dir := range dirs {
+		if !exists(dir) {
+			continue
+		}
+		seen := false
+		for _, part := range parts {
+			if part == dir {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			parts = append(parts, dir)
+		}
+	}
+	return strings.Join(parts, ":")
+}
+
+// augmentEnvPath applies augmentPathValue to the PATH entry of an environment
+// slice. A missing PATH entry is appended.
+func augmentEnvPath(env []string) []string {
+	return augmentEnvPathWith(env, toolchainDirs, dirExists)
+}
+
+// augmentEnvPathWith is augmentEnvPath with injectable dirs and existence check.
+func augmentEnvPathWith(env []string, dirs []string, exists func(string) bool) []string {
+	pathIndex := -1
+	pathValue := ""
+	for i, entry := range env {
+		if strings.HasPrefix(entry, "PATH=") {
+			pathIndex = i
+			pathValue = strings.TrimPrefix(entry, "PATH=")
+			break
+		}
+	}
+
+	augmented := augmentPathValue(pathValue, dirs, exists)
+	if augmented == pathValue {
+		return env
+	}
+	if pathIndex >= 0 {
+		env[pathIndex] = "PATH=" + augmented
+		return env
+	}
+	return append(env, "PATH="+augmented)
+}
+
 // parseEnvContent reads KEY=value lines. Blank lines and comments are skipped, a
 // leading "export " is ignored, and matching quotes around a value are removed.
 // This is the daemon side of the .env contract: whatever an app would read with
@@ -136,7 +201,7 @@ func siteRuntimeEnv(siteName string, params map[string]any) []string {
 			platform["HOME"] = home
 		}
 	}
-	return mergeRuntimeEnv(os.Environ(), fileEnv, platform)
+	return augmentEnvPath(mergeRuntimeEnv(os.Environ(), fileEnv, platform))
 }
 
 // workerRuntimeEnv is the environment handed to a supervisor worker: the site
@@ -163,6 +228,7 @@ func workerRuntimeEnv(siteName string, params map[string]any) map[string]string 
 	}
 	env["SITE_NAME"] = siteName
 	env["PORT"] = strconv.Itoa(port)
+	env["PATH"] = augmentPathValue(os.Getenv("PATH"), toolchainDirs, dirExists)
 	return env
 }
 
