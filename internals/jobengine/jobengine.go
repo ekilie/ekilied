@@ -807,5 +807,17 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 	cmd.Stdout = lb
 	cmd.Stderr = lb
 
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+
+	// Exit code 0 is not proof the site is up: pm2 start reports success for an
+	// app that crashes on boot, and a typo can leave nothing listening while
+	// the deploy looks green. Verify the port the vhost proxies to before
+	// reporting success.
+	if err := verifyDeployedApp(ctx, params, lb); err != nil {
+		return fmt.Errorf("post-deploy check: %w", err)
+	}
+	logf("[deploy] app is accepting connections on the site port")
+	return nil
 }
