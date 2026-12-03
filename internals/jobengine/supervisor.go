@@ -75,18 +75,9 @@ func createSupervisorConfig(siteName, name, command string, scale int, params ma
 	logDir := filepath.Join(dir, "logs")
 	os.MkdirAll(logDir, 0755)
 
-	// Build environment vars from params
-	var envParts []string
-	if envRaw, ok := params["env"].(map[string]any); ok {
-		for k, v := range envRaw {
-			envParts = append(envParts, fmt.Sprintf("%s=%q", k, fmt.Sprintf("%v", v)))
-		}
-	}
-
-	var envSection string
-	if len(envParts) > 0 {
-		envSection = fmt.Sprintf("environment=%s\n", strings.Join(envParts, ","))
-	}
+	// Workers see the site .env plus PORT, SITE_NAME and HOME, matching the
+	// deploy and command contract.
+	envSection := workerEnvironmentSection(workerRuntimeEnv(siteName, params))
 
 	conf := fmt.Sprintf(`[program:%s]
 command=%s

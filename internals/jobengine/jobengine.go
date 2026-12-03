@@ -804,6 +804,9 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 	cmd := exec.CommandContext(ctx, "/bin/bash", scriptPath)
 	prepareCommand(cmd)
 	cmd.Dir = workDir
+	// Deploy scripts get the site .env plus PORT, SITE_NAME and HOME so builds
+	// and apps that read the environment work without sourcing .env by hand.
+	cmd.Env = siteRuntimeEnv(siteName, params)
 	cmd.Stdout = lb
 	cmd.Stderr = lb
 
