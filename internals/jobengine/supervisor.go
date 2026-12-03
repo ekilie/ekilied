@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // installSupervisor installs supervisor via apt and enables/starts the service.
@@ -149,6 +150,58 @@ func restartSupervisorProgram(ctx context.Context, out io.Writer, siteName, name
 	}
 	progName := daemonProgramName(siteName, name)
 	return run(ctx, out, "supervisorctl", "restart", progName)
+}
+
+// supervisorProgramStatus returns the supervisor state for a program and the
+// raw status line, which carries the failure reason. An empty state means
+// supervisor could not be queried.
+func supervisorProgramStatus(progName string) (state, detail string) {
+	out, err := exec.Command("supervisorctl", "status", progName).CombinedOutput()
+	detail = strings.TrimSpace(string(out))
+	if err != nil {
+		return "", detail
+	}
+	return parseSupervisorStatusLine(detail), detail
+}
+
+// supervisorProgramResult reports the program state after a create or restart
+// so the control plane can stop showing a worker as starting.
+func supervisorProgramResult(siteName, name string) map[string]string {
+	progName := daemonProgramName(siteName, name)
+	state, detail := waitSupervisorProgramStatus(progName, 5*time.Second, 200*time.Millisecond)
+	return map[string]string{
+		"program": progName,
+		"status":  state,
+		"detail":  detail,
+	}
+}
+
+// parseSupervisorStatusLine extracts the state from a supervisorctl line such
+// as "site-worker RUNNING pid 123, uptime 0:01:02".
+func parseSupervisorStatusLine(line string) string {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return ""
+	}
+	return strings.ToUpper(fields[1])
+}
+
+// waitSupervisorProgramStatus polls until the program reaches a terminal state
+// or the timeout expires. Creates and restarts return before the process has
+// fully started, so the first status is often STARTING.
+func waitSupervisorProgramStatus(progName string, timeout, interval time.Duration) (state, detail string) {
+	deadline := time.Now().Add(timeout)
+	for {
+		state, detail = supervisorProgramStatus(progName)
+		switch state {
+		case "RUNNING", "FATAL", "BACKOFF", "EXITED", "STOPPED":
+			return state, detail
+		}
+		if time.Now().After(deadline) {
+			return state, detail
+		}
+		time.Sleep(interval)
+	}
 }
 
 // cleanupSupervisorForSite removes all supervisor programs and configs
