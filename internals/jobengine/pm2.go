@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -14,11 +15,28 @@ import (
 // pm2StartupUnit is the systemd unit pm2 generates for the root user.
 const pm2StartupUnit = "/etc/systemd/system/pm2-root.service"
 
+// pm2Home is the PM2_HOME shared by the daemon and every site process. Site
+// deploys run with a per-site HOME so build caches stay isolated, and pm2
+// derives PM2_HOME from HOME unless it is set explicitly. Without a shared
+// value each site would start its own pm2 daemon and the boot unit would
+// resurrect none of them.
+func pm2Home() string {
+	if home := strings.TrimSpace(os.Getenv("PM2_HOME")); home != "" {
+		return home
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".pm2")
+	}
+	return "/root/.pm2"
+}
+
 // pm2 hooks are variables so tests can stub process execution.
 var (
 	lookPathPM2 = exec.LookPath
 	runPM2      = func(ctx context.Context, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "pm2", args...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, "pm2", args...)
+		cmd.Env = append(os.Environ(), "PM2_HOME="+pm2Home())
+		return cmd.CombinedOutput()
 	}
 	pm2UnitExists = func(path string) bool {
 		_, err := os.Stat(path)

@@ -116,6 +116,23 @@ func TestEnsurePM2PersistenceSkipsEmptySave(t *testing.T) {
 	}
 }
 
+func TestPM2Home(t *testing.T) {
+	t.Run("explicit PM2_HOME wins", func(t *testing.T) {
+		t.Setenv("PM2_HOME", "/var/lib/pm2")
+		t.Setenv("HOME", "/root")
+		if got := pm2Home(); got != "/var/lib/pm2" {
+			t.Fatalf("pm2Home = %q, want /var/lib/pm2", got)
+		}
+	})
+	t.Run("falls back to HOME", func(t *testing.T) {
+		t.Setenv("PM2_HOME", "")
+		t.Setenv("HOME", "/home/ekilie")
+		if got := pm2Home(); got != "/home/ekilie/.pm2" {
+			t.Fatalf("pm2Home = %q, want /home/ekilie/.pm2", got)
+		}
+	})
+}
+
 func TestParsePM2List(t *testing.T) {
 	cases := []struct {
 		name string
