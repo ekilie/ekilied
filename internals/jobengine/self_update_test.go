@@ -69,6 +69,21 @@ func TestSelfUpdateReleasesGuardOnFailure(t *testing.T) {
 	}
 }
 
+// A binary without an embedded key must refuse before downloading anything.
+func TestSelfUpdateRequiresEmbeddedKey(t *testing.T) {
+	previous := releasesign.PublicKeyBase64
+	releasesign.PublicKeyBase64 = ""
+	t.Cleanup(func() { releasesign.PublicKeyBase64 = previous })
+
+	err := SelfUpdate("ekilie/ekilied", &GitHubRelease{TagName: "v9.9.9"})
+	if !errors.Is(err, releasesign.ErrNoSigningKey) {
+		t.Fatalf("SelfUpdate = %v, want ErrNoSigningKey", err)
+	}
+	if updateInProgress.Load() {
+		t.Fatal("guard still held after refusing an unsigned build")
+	}
+}
+
 // Sequential attempts (the normal retry pattern) must not be blocked by a
 // previous failure.
 func TestSelfUpdateSequentialAfterFailure(t *testing.T) {

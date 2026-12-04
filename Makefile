@@ -140,14 +140,16 @@ RELEASE_PUBLIC_KEY ?= $(shell go run ./cmd/release-sign pubkey -key "$(SIGNING_K
 release: LDFLAGS = $(BASE_LDFLAGS) -X 'github.com/ekilie/ekilied/internals/releasesign.PublicKeyBase64=$(RELEASE_PUBLIC_KEY)'
 release: RELEASE_ASSETS = $(BUILD_DIR)/*.tar.gz $(BUILD_DIR)/checksums.txt \
 	$(BUILD_DIR)/$(RELEASE_MANIFEST) $(BUILD_DIR)/$(RELEASE_MANIFEST).sig
-release: check-signing-key clean build-linux checksums manifest sign publish
+release: check-signing-key clean build-linux publish
 
 release-all: LDFLAGS = $(BASE_LDFLAGS) -X 'github.com/ekilie/ekilied/internals/releasesign.PublicKeyBase64=$(RELEASE_PUBLIC_KEY)'
 release-all: RELEASE_ASSETS = $(BUILD_DIR)/*.tar.gz $(BUILD_DIR)/*.zip $(BUILD_DIR)/checksums.txt \
 	$(BUILD_DIR)/$(RELEASE_MANIFEST) $(BUILD_DIR)/$(RELEASE_MANIFEST).sig
-release-all: check-signing-key clean build-all checksums manifest sign publish
+release-all: check-signing-key clean build-all publish
 
-publish:
+# Publishing always depends on a signed manifest, so a direct `make publish`
+# cannot upload unsigned artifacts either.
+publish: check-signing-key checksums manifest sign
 	@echo "==> Tagging $(VERSION)..."
 	git tag -f $(VERSION)
 	git push origin $(VERSION) --force
