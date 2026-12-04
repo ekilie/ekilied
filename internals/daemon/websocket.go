@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"bytes"
@@ -44,7 +44,7 @@ var (
 type JobHandler func(ctx context.Context, jobID uint)
 
 // JobFullHandler is the callback for when a full job payload arrives via WebSocket.
-// The agent can start executing immediately without an HTTP claim round-trip.
+// The daemon can start executing immediately without an HTTP claim round-trip.
 type JobFullHandler func(ctx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int)
 
 // Structured message types for WebSocket communication.
@@ -177,7 +177,7 @@ func (c *WSClient) SetDockerService(docker *DockerService) {
 // Register performs the one-time registration handshake with the control plane.
 // It sends the registration token, capabilities, and receives a session token,
 // WebSocket URL, and poll interval in return.
-func (c *WSClient) Register(ctx context.Context, capabilities []dtos.Capability) (sessionToken, agentID string, err error) {
+func (c *WSClient) Register(ctx context.Context, capabilities []dtos.Capability) (sessionToken, daemonID string, err error) {
 	reqBody, _ := json.Marshal(dtos.RegisterRequest{
 		ServerID:     c.cfg.ServerID,
 		Token:        c.cfg.RegistrationToken,
@@ -559,10 +559,10 @@ func containerListWSMessage(infos []containerInfo) ([]byte, error) {
 
 // SendHeartbeat attempts to send metrics over the WebSocket egress channel.
 // If the channel is full, it falls back to an HTTP POST to /agents/heartbeat.
-func (c *WSClient) SendHeartbeat(ctx context.Context, agentID, sessionToken string, metrics dtos.HeartbeatMetrics) error {
+func (c *WSClient) SendHeartbeat(ctx context.Context, daemonID, sessionToken string, metrics dtos.HeartbeatMetrics) error {
 	t := ts()
 	heartbeat := dtos.HeartbeatRequest{
-		AgentID:  agentID,
+		AgentID:  daemonID,
 		ServerID: c.cfg.ServerID,
 		TS:       time.Now().UTC().Format(time.RFC3339),
 		Metrics:  metrics,

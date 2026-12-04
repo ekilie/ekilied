@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"errors"
@@ -15,7 +15,7 @@ func stubHostUptime(t *testing.T, uptime uint64, err error) {
 }
 
 // Regression test for ekilie/ekilied#33: UptimeSeconds must report host
-// uptime, not the agent process uptime.
+// uptime, not the daemon process uptime.
 func TestCollectMetricsUsesHostUptime(t *testing.T) {
 	stubHostUptime(t, 424242, nil)
 
@@ -35,9 +35,9 @@ func TestCollectMetricsUsesHostUptime(t *testing.T) {
 	}
 }
 
-// When the host uptime cannot be read, the field falls back to the agent
+// When the host uptime cannot be read, the field falls back to the daemon
 // uptime and is flagged instead of silently reporting zero.
-func TestCollectMetricsFallsBackToAgentUptime(t *testing.T) {
+func TestCollectMetricsFallsBackToDaemonUptime(t *testing.T) {
 	stubHostUptime(t, 0, errors.New("uptime unavailable"))
 
 	m := collectMetrics()
@@ -46,7 +46,7 @@ func TestCollectMetricsFallsBackToAgentUptime(t *testing.T) {
 		t.Fatal("UptimeFallback = false, want true on host uptime error")
 	}
 	if m.UptimeSeconds != m.AgentUptimeSeconds {
-		t.Fatalf("UptimeSeconds = %d, want agent uptime %d", m.UptimeSeconds, m.AgentUptimeSeconds)
+		t.Fatalf("UptimeSeconds = %d, want daemon uptime %d", m.UptimeSeconds, m.AgentUptimeSeconds)
 	}
 	if m.UptimeSeconds < 0 || m.UptimeSeconds > 10 {
 		t.Fatalf("UptimeSeconds = %d, want a small value for a freshly started process", m.UptimeSeconds)

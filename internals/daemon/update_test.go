@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -15,16 +15,16 @@ import (
 // afterwards. Must not be used with t.Parallel (package-level vars).
 func stubUpdates(t *testing.T, check func(string, string) (*jobengine.GitHubRelease, bool, error), self func(string, *jobengine.GitHubRelease) error, restart func(context.Context) error) {
 	t.Helper()
-	oldCheck, oldSelf, oldRestart := checkForUpdateFunc, selfUpdateFunc, restartAgentFunc
-	checkForUpdateFunc, selfUpdateFunc, restartAgentFunc = check, self, restart
+	oldCheck, oldSelf, oldRestart := checkForUpdateFunc, selfUpdateFunc, restartDaemonFunc
+	checkForUpdateFunc, selfUpdateFunc, restartDaemonFunc = check, self, restart
 	t.Cleanup(func() {
-		checkForUpdateFunc, selfUpdateFunc, restartAgentFunc = oldCheck, oldSelf, oldRestart
+		checkForUpdateFunc, selfUpdateFunc, restartDaemonFunc = oldCheck, oldSelf, oldRestart
 	})
 }
 
-// newTestAgent returns an agent whose update interval is 24h, so any check
+// newTestDaemon returns an daemon whose update interval is 24h, so any check
 // observed in tests must be the immediate startup check, never a tick.
-func newTestAgent() (*Ekilied, context.CancelFunc) {
+func newTestDaemon() (*Ekilied, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Ekilied{
 		cfg: &config.Config{UpdateCheckInterval: 86400},
@@ -55,7 +55,7 @@ func TestUpdateCheckRunsImmediatelyOnStartup(t *testing.T) {
 		},
 	)
 
-	e, cancel := newTestAgent()
+	e, cancel := newTestDaemon()
 	defer cancel()
 
 	done := make(chan struct{})
@@ -91,7 +91,7 @@ func TestUpdateCheckAppliesReleaseAndStops(t *testing.T) {
 		},
 	)
 
-	e, cancel := newTestAgent()
+	e, cancel := newTestDaemon()
 	defer cancel()
 
 	done := make(chan struct{})
@@ -130,7 +130,7 @@ func TestUpdateCheckSkipsWhenUpdateInProgress(t *testing.T) {
 		},
 	)
 
-	e, cancel := newTestAgent()
+	e, cancel := newTestDaemon()
 	defer cancel()
 
 	done := make(chan struct{})
@@ -175,7 +175,7 @@ func TestUpdateCheckFailureKeepsLoopRunning(t *testing.T) {
 		},
 	)
 
-	e, cancel := newTestAgent()
+	e, cancel := newTestDaemon()
 	defer cancel()
 
 	done := make(chan struct{})

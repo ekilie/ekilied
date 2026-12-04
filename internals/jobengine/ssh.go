@@ -25,7 +25,7 @@ type sshAccount struct {
 }
 
 // sshKeyAccounts returns the accounts that should receive an assigned key:
-// root plus the members of the sudo and wheel groups. The agent runs as root,
+// root plus the members of the sudo and wheel groups. The daemon runs as root,
 // so writing only to root's authorized_keys left users who log in as
 // ubuntu/forge locked out of their own servers.
 //

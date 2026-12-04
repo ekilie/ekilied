@@ -48,7 +48,7 @@ func writeEnvFile(siteName string, params map[string]any) error {
 // Authentication is passed to git through a GIT_ASKPASS helper (see
 // newGitAuth), so the installation token never lands in .git/config, process
 // arguments, or git output. The remote is always kept as the clean URL, which
-// also repairs checkouts created by older agents that embedded an expiring
+// also repairs checkouts created by older daemons that embedded an expiring
 // token in origin.
 func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSHA string, lb *LogBatcher) error {
 	cleanURL, isGitHub, err := sanitizeRepoURL(repoURL)

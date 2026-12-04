@@ -63,7 +63,7 @@ type Result struct {
 	ResolverLatencyMS map[string]int64 `json:"resolver_latency_ms,omitempty"`
 }
 
-// DefaultHosts returns the standard DNS health probes for an agent: GitHub
+// DefaultHosts returns the standard DNS health probes for the daemon: GitHub
 // plus the control plane hostname when it can be parsed.
 func DefaultHosts(apiURL string) []string {
 	hosts := []string{probeHost}

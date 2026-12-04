@@ -107,7 +107,7 @@ func TestSSHKeySyncPreservesManualDuplicateOfManagedKey(t *testing.T) {
 		t.Fatalf("sync v1: %v", err)
 	}
 
-	// The user appends the exact same line manually after the agent installs it.
+	// The user appends the exact same line manually after the daemon installs it.
 	path := filepath.Join(account.Home, ".ssh", "authorized_keys")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

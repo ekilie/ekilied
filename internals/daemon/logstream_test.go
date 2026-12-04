@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -120,7 +120,7 @@ func TestLogStreamRunsAsyncAndStops(t *testing.T) {
 
 	srv := newWSTestServer(t, func(conn *websocket.Conn, n int) {
 		ctx := context.Background()
-		// Tail over the cap must be clamped by the agent.
+		// Tail over the cap must be clamped by the daemon.
 		conn.Write(ctx, websocket.MessageText,
 			[]byte(`{"type":"log_stream","payload":{"container":"web","tail":99999,"stream_id":"s1"}}`))
 
@@ -238,7 +238,7 @@ func TestLogStreamCancelledOnConnectionDrop(t *testing.T) {
 		t.Fatalf("active streams = %d, want 1", got)
 	}
 
-	// Drop the connection from the agent side.
+	// Drop the connection from the daemon side.
 	if conn := c.getConn(); conn != nil {
 		conn.Close(websocket.StatusNormalClosure, "drop")
 	}

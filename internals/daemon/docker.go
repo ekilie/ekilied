@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -22,11 +22,11 @@ type dockerService interface {
 }
 
 type DockerService struct {
-	cli   *client.Client
-	agent *Ekilied
+	cli    *client.Client
+	daemon *Ekilied
 }
 
-func NewDockerService(agent *Ekilied) (*DockerService, error) {
+func NewDockerService(daemon *Ekilied) (*DockerService, error) {
 	cli, err := client.NewClientWithOpts(
 		client.WithHost("unix:///var/run/docker.sock"),
 		client.WithAPIVersionNegotiation(),
@@ -34,7 +34,7 @@ func NewDockerService(agent *Ekilied) (*DockerService, error) {
 	if err != nil {
 		return nil, fmt.Errorf("docker client: %w", err)
 	}
-	return &DockerService{cli: cli, agent: agent}, nil
+	return &DockerService{cli: cli, daemon: daemon}, nil
 }
 
 func (s *DockerService) ListContainers(ctx context.Context) ([]container.Summary, error) {

@@ -27,7 +27,7 @@ on the machine and reports back.
         │  users, billing, instances, job queue         │
         │  /agents/register  /agents/ws  /agents/jobs/* │
         └───────────────┬───────────────────────────────┘
-                        │  all connections initiated by the agent
+                        │  all connections initiated by the daemon
                         │  WSS for triggers + HTTP for work
                         ▼
         User's VPS (root)
@@ -45,11 +45,11 @@ on the machine and reports back.
 
 Two properties define the whole design:
 
-1. **Outbound only.** The agent dials out; nothing ever dials in. This is why no
+1. **Outbound only.** The daemon dials out; nothing ever dials in. This is why no
    firewall changes are needed and why every loop has a reconnect story.
-2. **The control plane is the source of truth.** Actions arrive as jobs. The agent
+2. **The control plane is the source of truth.** Actions arrive as jobs. The daemon
    claims a job before running it, streams logs while it runs, and reports the final
-   status. If the agent restarts, the control plane redelivers.
+   status. If the daemon restarts, the control plane redelivers.
 
 ---
 
@@ -59,11 +59,11 @@ Everything in the repo fits into three layers. Learn them in this order.
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ TRANSPORT        internals/agent/websocket.go                    │
+│ TRANSPORT        internals/daemon/websocket.go                    │
 │                  one WebSocket + HTTP helpers                    │
 │                  owns: connection, egress, dispatch              │
 ├──────────────────────────────────────────────────────────────────┤
-│ SCHEDULING       internals/agent/agent.go                        │
+│ SCHEDULING       internals/daemon/daemon.go                        │
 │                  heartbeat, poll, update loops                   │
 │                  owns: cadence, registration, capabilities       │
 ├──────────────────────────────────────────────────────────────────┤
@@ -76,11 +76,11 @@ Everything in the repo fits into three layers. Learn them in this order.
 | Layer | Entry point | Main files |
 |---|---|---|
 | Transport | `WSClient` | `websocket.go`, `logstream.go` |
-| Scheduling | `Ekilied` | `agent.go`, `heartbeat.go`, `docker.go` |
+| Scheduling | `Ekilied` | `daemon.go`, `heartbeat.go`, `docker.go` |
 | Execution | `JobEngine` | `jobengine.go`, `validate.go`, plus one file per domain |
 
-The dependency direction is deliberate: `jobengine` never imports `agent`. The
-`JobClient` interface in `jobengine.go` is implemented by `agent.WSClient`, which
+The dependency direction is deliberate: `jobengine` never imports `daemon`. The
+`JobClient` interface in `jobengine.go` is implemented by `daemon.WSClient`, which
 inverts the dependency and lets the engine be tested with a fake.
 
 ---
@@ -106,7 +106,7 @@ main()
  ├─ !cfg.HasSession()?
  │     └─ restoreSessionFromDB()        heal agents whose session was never saved
  │
- ├─ e := agent.New(cfg, db)             one agent for the whole boot
+ ├─ e := daemon.New(cfg, db)             one daemon for the whole boot
  │
  ├─ cfg.NeedsRegistration()?
  │     ├─ e.RegisterAndSave()           POST /agents/register + atomic identity write
@@ -143,7 +143,7 @@ and WebSocket URLs are logged at startup (never the token).
 
 The important behavior: after a successful registration the session token must be
 persisted, because the registration token is single use on the control plane. If the
-agent restarts without a session, it can never register again. That is why startup
+the daemon restarts without a session, it can never register again. That is why startup
 has both a write-back (`SaveSession`) and a restore path (`restoreSessionFromDB`).
 
 Boolean flags are tri-state. `--auto-update` only overrides the file when it is
@@ -158,7 +158,7 @@ File: `internals/models/models.go`, `pkg/database/sqlite.go`.
 
 | Model | Purpose |
 |---|---|
-| `Identity` | Last agent id, session, URLs, connection flag |
+| `Identity` | Last daemon identity, session, URLs, connection flag |
 | `Capability` | Tool availability snapshot |
 
 Only these two models are migrated. Job state lives in memory (`active` and
@@ -170,9 +170,9 @@ convenience cache, not the source of truth: losing it only costs one re-registra
 at worst (and the session restore exists to avoid even that).
 
 The identity row is replaced inside a single transaction (`saveIdentity` in
-`internals/agent/agent.go`), so a crash or write error between the delete and the
-insert cannot leave the agent with no identity. `RegisterAndSave` is safe to call
-before `Start`, and `main` builds exactly one agent per boot.
+`internals/daemon/daemon.go`), so a crash or write error between the delete and the
+insert cannot leave the daemon with no identity. `RegisterAndSave` is safe to call
+before `Start`, and `main` builds exactly one daemon per boot.
 
 ---
 
@@ -218,7 +218,7 @@ Rules that make this safe:
 
 ## 5. Transport: the WebSocket client
 
-File: `internals/agent/websocket.go`.
+File: `internals/daemon/websocket.go`.
 
 `WSClient` owns one WebSocket at a time plus two outbound queues:
 
@@ -250,12 +250,12 @@ connectOnce(ctx)
 ```
 
 `Connect` is the outer loop: it calls `connectOnce` and retries forever with a fixed
-5 second delay. If the agent is under systemd, the process itself is what restarts
+5 second delay. If the daemon is under systemd, the process itself is what restarts
 after a self-update.
 
 ### 5.2 Message catalog
 
-Inbound (control plane to agent), handled in the dispatch loop:
+Inbound (control plane to daemon), handled in the dispatch loop:
 
 | Type | Payload | Effect |
 |---|---|---|
@@ -267,7 +267,7 @@ Inbound (control plane to agent), handled in the dispatch loop:
 | `log_stream` | `{container, tail, stream_id}` | Start an async Docker follow |
 | `log_stream_stop` | `{stream_id}` | Cancel that follow |
 
-Outbound (agent to control plane):
+Outbound (daemon to control plane):
 
 | Type | Payload | Sent by |
 |---|---|---|
@@ -291,7 +291,7 @@ All job work happens over HTTP even when the trigger arrived over WebSocket:
 
 ### 5.4 Docker log streams
 
-File: `internals/agent/logstream.go`.
+File: `internals/daemon/logstream.go`.
 
 A log stream is the one operation that could block forever, so it gets its own
 machinery:
@@ -318,12 +318,12 @@ cancels by id; a connection drop cancels everything through `streams.stopAll()`.
 
 ## 6. The job lifecycle, end to end
 
-Files: `internals/jobengine/jobengine.go`, `internals/agent/websocket.go`.
+Files: `internals/jobengine/jobengine.go`, `internals/daemon/websocket.go`.
 
 This is the core sequence. Read it once and most of the codebase becomes obvious.
 
 ```
-Control plane                  Agent (WSClient)                Agent (JobEngine)
+Control plane                  Daemon (WSClient)              Daemon (JobEngine)
      │                               │                                │
      │  WS job_full {id,action,     │                                │
      │    params} ─────────────────►│                                │
@@ -462,7 +462,7 @@ has passed both checks.
 
 ## 8. Scheduling loops
 
-File: `internals/agent/agent.go`, `heartbeat.go`.
+File: `internals/daemon/daemon.go`, `heartbeat.go`.
 
 | Loop | Cadence | Job |
 |---|---|---|
@@ -471,7 +471,7 @@ File: `internals/agent/agent.go`, `heartbeat.go`.
 | `updateCheckLoop` | immediate, then 24h | Check GitHub, self-update, restart |
 
 The heartbeat payload includes CPU, memory, disk, load average, host uptime (with
-agent process uptime alongside it), hostname, platform, kernel arch, and agent
+daemon process uptime alongside it), hostname, platform, kernel arch, and daemon
 version. Capabilities are probed once at startup (nginx, node, npm, docker, certbot,
 git, systemctl, php, composer) and sent during registration.
 
@@ -479,7 +479,7 @@ git, systemctl, php, composer) and sent during registration.
 
 ## 9. Self-update and restart
 
-Files: `internals/jobengine/self_update.go`, `restart.go`, `internals/agent/agent.go`.
+Files: `internals/jobengine/self_update.go`, `restart.go`, `internals/daemon/daemon.go`.
 
 ```
 CheckForUpdate(repo, current)
@@ -494,7 +494,7 @@ SelfUpdate(repo, release)                      [guarded: one at a time]
   ├─ extract, run <new binary> --version        smoke test
   └─ swap: self -> self.bak, new -> self
 
-RestartAgent(ctx)
+RestartDaemon(ctx)
   ├─ under systemd?  systemctl --no-block restart ekilied
   └─ otherwise       syscall.Exec(self, os.Args, os.Environ())
 ```
@@ -526,7 +526,7 @@ The daemon runs as root, so the trust boundaries are explicit.
 
 Known gaps are tracked in the repository issue tracker. Command-level hardening
 (allowlists) is still open. Release artifacts are signed with Ed25519 and the
-signing key is embedded at build time; see `docs/release-signing.md`. The agent
+signing key is embedded at build time; see `docs/release-signing.md`. The daemon
 authenticates the WebSocket with an `Authorization: Bearer` header; the backend
 still accepts the old `?token=` query parameter for agents that have not updated
 yet.
@@ -538,11 +538,11 @@ yet.
 | Symptom | Likely cause | Where to look |
 |---|---|---|
 | Jobs stop arriving | WS down and poll failing | `connectOnce`, `PollJobs` |
-| Job stuck `pending` | Claim 409 or agent offline | `claimJob`, control plane |
+| Job stuck `pending` | Claim 409 or daemon offline | `claimJob`, control plane |
 | Logs missing at the end | Batcher close path | `LogBatcher.Close` |
 | Duplicate execution | Dedup maps cleared early | `active`/`dispatched` |
-| Agent dead after restart | Session not persisted | `SaveSession`, `restoreSessionFromDB` |
-| Update repeats forever | Restart failed silently | `RestartAgent`, `finishSelfUpdate` |
+| Daemon unresponsive after restart | Session not persisted | `SaveSession`, `restoreSessionFromDB` |
+| Update repeats forever | Restart failed silently | `RestartDaemon`, `finishSelfUpdate` |
 | Docker listing crashes | Malformed container entry | `containerToInfo` |
 | Traversal attempt | Invalid `site_name` or `env_path` | `validateActionParams` |
 
@@ -575,14 +575,14 @@ If you have one day, read in this order and answer the question at each step.
 
 | Order | Read | Question to answer |
 |---|---|---|
-| 1 | `cmd/ekilied/main.go` | How does a fresh agent get a session token? |
-| 2 | `internals/agent/agent.go` | Which loops run, and what stops each one? |
-| 3 | `internals/agent/websocket.go` | How does one connection work, and what happens on drop? |
+| 1 | `cmd/ekilied/main.go` | How does a fresh daemon get a session token? |
+| 2 | `internals/daemon/daemon.go` | Which loops run, and what stops each one? |
+| 3 | `internals/daemon/websocket.go` | How does one connection work, and what happens on drop? |
 | 4 | `internals/jobengine/jobengine.go` | How is a job claimed, deduplicated, run, and completed? |
 | 5 | `internals/jobengine/validate.go` | What input can reach the filesystem? |
 | 6 | `internals/jobengine/helpers.go` | How is command output handled and bounded? |
-| 7 | `internals/jobengine/self_update.go` + `restart.go` | How does the agent update itself safely? |
-| 8 | `internals/agent/logstream.go` | Why is log streaming not part of the dispatch loop? |
+| 7 | `internals/jobengine/self_update.go` + `restart.go` | How does the daemon update itself safely? |
+| 8 | `internals/daemon/logstream.go` | Why is log streaming not part of the dispatch loop? |
 | 9 | `internals/config/config.go` | What is the configuration precedence? |
 | 10 | The test files | What behavior is guaranteed, and how? |
 
@@ -592,13 +592,13 @@ If you have one day, read in this order and answer the question at each step.
 
 | Term | Meaning |
 |---|---|
-| Control plane | The Ekilie Cloud API the agent talks to |
-| Agent | This daemon, `ekilied` |
+| Control plane | The Ekilie Cloud API the daemon talks to |
+| Daemon | This process, `ekilied` |
 | Job | One unit of work with an action and params |
 | Claim | Atomically marking a job as accepted before running it |
 | Action | The switch case that implements a job, for example `deploy` |
 | Trigger | The WS or poll message that says a job exists |
-| Session token | Long-lived credential for agent API calls |
+| Session token | Long-lived credential for daemon API calls |
 | Registration token | Single-use credential that creates the session |
 | Egress | Outbound queues (`egress` high, `egressLow` low) |
 | Batcher | The buffered log sender for one job |

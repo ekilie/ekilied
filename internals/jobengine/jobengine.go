@@ -1,4 +1,4 @@
-// Package jobengine provides the job execution engine for the Ekilie agent.
+// Package jobengine provides the job execution engine for the Ekilie daemon.
 // It handles receiving job triggers (via WebSocket or HTTP poll),
 // claiming jobs, executing actions, streaming logs, and reporting completion.
 package jobengine
@@ -26,7 +26,7 @@ import (
 const DefaultMaxConcurrentJobs = 10
 
 // JobClient is the interface the job engine needs to communicate
-// with the control plane. Implemented by agent.WSClient; tests use
+// with the control plane. Implemented by daemon.WSClient; tests use
 // fakeJobClient.
 type JobClient interface {
 	ClaimJob(ctx context.Context, jobID uint) (*dtos.JobItem, error)
@@ -597,14 +597,14 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 
 	case "ssh_key_add":
 		// Deprecated compatibility path. The control plane dispatches
-		// ssh_key_sync to agents that support it; older control planes still
+		// ssh_key_sync to daemons that support it; older control planes still
 		// send one-shot add jobs.
 		publicKey, _ := params["public_key"].(string)
 		writeLog("[ssh] adding key (legacy action)")
 		execErr = managedSSHKeys.Add(publicKey)
 
 	case "ssh_key_remove":
-		// Deprecated compatibility path. Removal only touches keys this agent
+		// Deprecated compatibility path. Removal only touches keys this daemon
 		// installed, so a delayed remove cannot delete a manual key or one
 		// re-assigned by a newer sync.
 		publicKey, _ := params["public_key"].(string)

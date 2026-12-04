@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Limits that protect the agent and the control-plane link from runaway
+// Limits that protect the daemon and the control-plane link from runaway
 // Docker log streams. egressLow is a 128-slot channel shared by every stream,
 // so one noisy container must not be able to flood it.
 const (

@@ -1,17 +1,17 @@
-![ekilied - Ekilie Cloud Platform Agent](./docs/banner.png)
+![ekilied - Ekilie Cloud Platform Daemon](./docs/banner.png)
 
-**`ekilied`** is the Ekilie Cloud platform agent daemon: a single lightweight Go binary that runs on your VPS and connects outbound to the Ekilie Cloud control plane. It manages sites, deployments, SSL certificates, Docker containers, system services, and its own updates.
+**`ekilied`** is the Ekilie Cloud platform daemon: a single lightweight Go binary that runs on your VPS and connects outbound to the Ekilie Cloud control plane. It manages sites, deployments, SSL certificates, Docker containers, system services, and its own updates.
 
 - Outbound connections only. No inbound ports are needed beyond SSH.
 - Runs as root, because it manages apt packages, nginx, supervisor, systemd units, site directories, and root's SSH keys.
-- Linux is the production platform. The agent relies on `apt-get`, `systemctl`, `nginx`, `supervisor`, and `/root/.ssh`. Cross-builds for macOS and Windows exist for development only, and self-update assets are published for Linux only.
+- Linux is the production platform. The daemon relies on `apt-get`, `systemctl`, `nginx`, `supervisor`, and `/root/.ssh`. Cross-builds for macOS and Windows exist for development only, and self-update assets are published for Linux only.
 
 ## How it works
 
 ```
 ┌──────────────┐     WSS (job triggers, heartbeats)     ┌──────────────────┐
 │              │ ◄──────────────────────────────────── │                  │
-│  Ekilie      │     HTTP (register, claim, logs,       │   ekilied agent  │
+│  Ekilie      │     HTTP (register, claim, logs,       │   ekilied daemon  │
 │  Cloud       │           complete, poll)              │   (on your VPS)  │
 │  Control     │ ─────────────────────────────────────► │                  │
 │  Plane       │                                        │   ┌──────────┐  │
@@ -32,26 +32,26 @@
 
 ### Job lifecycle
 
-Jobs arrive over two redundant channels and are always claimed over HTTP. Every connection is initiated by the agent, so the control plane never dials into your server:
+Jobs arrive over two redundant channels and are always claimed over HTTP. Every connection is initiated by the daemon, so the control plane never dials into your server:
 
 | Channel | Purpose |
 |---|---|
-| WebSocket (primary) | Real-time triggers pushed over the agent's outbound connection: `job` (job ID only) and `job_full` (action and params inline) |
-| HTTP poll (fallback) | The agent polls `GET /agents/jobs` over its outbound connection on the configured interval, catching jobs missed while the WebSocket was down |
+| WebSocket (primary) | Real-time triggers pushed over the daemon's outbound connection: `job` (job ID only) and `job_full` (action and params inline) |
+| HTTP poll (fallback) | The daemon polls `GET /agents/jobs` over its outbound connection on the configured interval, catching jobs missed while the WebSocket was down |
 
 1. A trigger arrives over WebSocket or is found by the poll loop. In-memory dedup and the atomic claim endpoint make sure a job executes once even if both channels deliver it.
 2. `POST /agents/jobs/:id/claim` claims the job and returns its action and params. A job already claimed elsewhere is rejected with `409`.
 3. The action runs, and log lines are buffered and sent in batches with `POST /agents/jobs/:id/logs`. Jobs that produce nothing for 30 seconds emit a `[heartbeat] still running` log line.
-4. `POST /agents/jobs/:id/complete` reports `success` or `failed` with an optional result payload. If the agent dies first, the control plane redelivers the job.
+4. `POST /agents/jobs/:id/complete` reports `success` or `failed` with an optional result payload. If the daemon dies first, the control plane redelivers the job.
 
 WebSocket connections are kept alive with a 30 second ping, and reconnect automatically after a drop.
 
-### Other agent traffic
+### Other daemon traffic
 
 | Traffic | Endpoint / message | Notes |
 |---|---|---|
 | Registration | `POST /agents/register` | One-time, authenticated with the instance registration token |
-| Heartbeat | WS `heartbeat`, fallback `POST /agents/heartbeat` | Every 30 seconds by default: CPU, memory, disk, load average, host uptime (plus agent process uptime), hostname, platform, kernel arch, agent version |
+| Heartbeat | WS `heartbeat`, fallback `POST /agents/heartbeat` | Every 30 seconds by default: CPU, memory, disk, load average, host uptime (plus daemon process uptime), hostname, platform, kernel arch, daemon version |
 | Capabilities | Sent during registration | Probes for `nginx`, `node`, `npm`, `docker`, `certbot`, `git`, `systemctl`, `php`, `composer` |
 | Docker | WS `list_containers`, `log_stream`, `log_stream_stop` | Only when the Docker socket is reachable; streams container logs with a bounded tail, up to 5 concurrent streams per connection |
 | Token rotation | WS `token_rotated` | Updates the in-memory session token |
@@ -83,7 +83,7 @@ The daemon currently runs as root and all site files are root-owned. Any future 
 
 - `ekilied --setup` registers once and writes `agent_id` and `session_token` into `/etc/ekilie/agent.yml`.
 - Starting the daemon with a registration token instead of `--setup` performs in-process registration and writes the session back to the config file atomically with mode `0600`.
-- On startup, when the config has no session token but the local SQLite database has a saved identity, the agent resumes that identity instead of attempting a re-registration. Registration tokens are single use on the control plane, so this prevents a stranded agent after a restart.
+- On startup, when the config has no session token but the local SQLite database has a saved identity, the daemon resumes that identity instead of attempting a re-registration. Registration tokens are single use on the control plane, so this prevents a stranded daemon after a restart.
 
 ## Job execution limits
 
@@ -119,7 +119,7 @@ Shutdown has its own graceful window (`shutdown_timeout`, default 30 seconds). O
 | `daemon_delete` | Stop, remove, and delete a supervisor program config. |
 | `daemon_restart` | Restart a supervisor-managed program. |
 | `diagnostics` | Collect CPU, memory, disk, load, uptime, OS, and network I/O details, then return a structured result. Useful as a health and connectivity probe. |
-| `self_update` | Check GitHub for a newer release, verify the signed release manifest, verify the archive hash, smoke-test the new binary, swap it in (keeping a `.bak`), and restart the agent. Concurrent updates are rejected with an explicit "already in progress" error. |
+| `self_update` | Check GitHub for a newer release, verify the signed release manifest, verify the archive hash, smoke-test the new binary, swap it in (keeping a `.bak`), and restart the daemon. Concurrent updates are rejected with an explicit "already in progress" error. |
 
 ## Self-update
 
@@ -128,7 +128,7 @@ Shutdown has its own graceful window (`shutdown_timeout`, default 30 seconds). O
 - Can also be triggered manually with `ekilied --update` or by a control-plane `self_update` job.
 - Only one update runs at a time. The startup check, the 24 hour ticker, the manual flag, and a control-plane job cannot interleave the binary swap.
 - Release assets are the Linux tarballs `ekilied-linux-amd64.tar.gz` and `ekilied-linux-arm64.tar.gz`, `checksums.txt`, and the signed `release-manifest.json` + `release-manifest.json.sig`, produced by `make release`.
-- On a systemd host the restart is queued with `systemctl --no-block restart ekilied` so the job result is reported before the process is stopped. Outside systemd the agent re-executes the new binary in place with `syscall.Exec`.
+- On a systemd host the restart is queued with `systemctl --no-block restart ekilied` so the job result is reported before the process is stopped. Outside systemd the daemon re-executes the new binary in place with `syscall.Exec`.
 - A failed restart is reported as a failed job instead of a silent success; the old binary keeps running and the next check retries.
 - Release manifests are signed with Ed25519. The daemon verifies the signature, binds the manifest to the release tag, and only then checks the archive hash, smoke-tests the binary, and swaps it in. A missing signature, wrong tag, bad signature or hash mismatch aborts before the running binary is touched.
 - The verification key is embedded at build time. Builds without a key fail closed: self-update refuses to run instead of trusting a checksum from the same host.
@@ -212,7 +212,7 @@ Notes:
 
 ## Quick start
 
-Install as root (the script installs the binary, writes `/etc/ekilie/agent.yml`, registers the agent, and installs the `ekilied.service` systemd unit):
+Install as root (the script installs the binary, writes `/etc/ekilie/agent.yml`, registers the daemon, and installs the `ekilied.service` systemd unit):
 
 ```bash
 curl -fsSL https://ekilie.cloud/ekilied/install.sh | sudo bash -s -- \
@@ -283,15 +283,15 @@ apps/ekilied/
 │   ├── main.go               CLI entry: flags, setup, --update, registration, session restore, lifecycle
 │   └── main_test.go          Session restore tests
 ├── internals/
-│   ├── agent/
-│   │   ├── agent.go          Lifecycle, capability detection, heartbeat/poll/update loops
+│   ├── daemon/
+│   │   ├── daemon.go          Lifecycle, capability detection, heartbeat/poll/update loops
 │   │   ├── websocket.go      WSClient: connect/reconnect, message dispatch, HTTP helpers
 │   │   ├── heartbeat.go      CPU, memory, disk, load, and host metric collection
 │   │   ├── docker.go         Container listing and log streaming over the Docker socket
 │   │   └── update_test.go    Startup update check tests
 │   ├── jobengine/
 │   │   ├── jobengine.go      JobEngine, DeployLock, LogBatcher, action dispatch
-│   │   ├── restart.go        RestartAgent (systemd or re-exec) and update completion
+│   │   ├── restart.go        RestartDaemon (systemd or re-exec) and update completion
 │   │   ├── reexec_unix.go    syscall.Exec re-exec
 │   │   ├── reexec_windows.go Manual restart error on Windows
 │   │   ├── reexec_other.go   Manual restart error on other platforms
@@ -308,7 +308,7 @@ apps/ekilied/
 │   │   ├── system.go         systemd service restart
 │   │   └── diagnostics.go    Server diagnostics action
 │   ├── config/config.go      Layered config, YAML read/write, SaveSession
-│   ├── dtos/agent.go         API DTOs
+│   ├── dtos/daemon.go         API DTOs
 │   └── models/models.go      GORM models for the local SQLite database
 ├── pkg/database/sqlite.go    Pure Go SQLite connection and migrations
 ├── Makefile
