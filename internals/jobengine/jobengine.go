@@ -834,6 +834,10 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 	if err := verifyDeployedApp(ctx, params, lb); err != nil {
 		return fmt.Errorf("post-deploy check: %w", err)
 	}
+	// Persist the running process list and the pm2 boot unit so sites come back
+	// after a reboot. Only after a healthy deploy: saving a crash loop would
+	// resurrect a broken release at boot.
+	persistPM2State(ctx, logf)
 	logf("[deploy] app is accepting connections on the site port")
 	return nil
 }
