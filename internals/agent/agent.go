@@ -15,6 +15,7 @@ import (
 	"github.com/ekilie/ekilied/internals/dtos"
 	"github.com/ekilie/ekilied/internals/jobengine"
 	"github.com/ekilie/ekilied/internals/models"
+	"github.com/ekilie/ekilied/internals/releasesign"
 	"gorm.io/gorm"
 )
 
@@ -159,7 +160,11 @@ func (e *Ekilied) Start() error {
 	e.wg.Go(func() { ; e.httpPollLoop() })
 
 	if e.cfg.AutoUpdate {
-		e.wg.Go(func() { ; e.updateCheckLoop() })
+		if _, err := releasesign.PublicKeys(); err != nil {
+			log.Printf("[update] auto-update disabled: %v", err)
+		} else {
+			e.wg.Go(func() { ; e.updateCheckLoop() })
+		}
 	} else {
 		log.Println("auto-update disabled")
 	}
