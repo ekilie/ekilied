@@ -1,4 +1,4 @@
-![ekilied — Ekilie Cloud Platform Agent](./docs/banner.png)
+![ekilied - Ekilie Cloud Platform Agent](./docs/banner.png)
 
 **`ekilied`** is the Ekilie Cloud platform agent daemon: a single lightweight Go binary that runs on your VPS and connects outbound to the Ekilie Cloud control plane. It manages sites, deployments, SSL certificates, Docker containers, system services, and its own updates.
 
@@ -119,7 +119,7 @@ Shutdown has its own graceful window (`shutdown_timeout`, default 30 seconds). O
 | `daemon_delete` | Stop, remove, and delete a supervisor program config. |
 | `daemon_restart` | Restart a supervisor-managed program. |
 | `diagnostics` | Collect CPU, memory, disk, load, uptime, OS, and network I/O details, then return a structured result. Useful as a health and connectivity probe. |
-| `self_update` | Check GitHub for a newer release, download the platform tarball, verify the SHA256 checksum, smoke-test the new binary, swap it in (keeping a `.bak`), and restart the agent. Concurrent updates are rejected with an explicit "already in progress" error. |
+| `self_update` | Check GitHub for a newer release, verify the signed release manifest, verify the archive hash, smoke-test the new binary, swap it in (keeping a `.bak`), and restart the agent. Concurrent updates are rejected with an explicit "already in progress" error. |
 
 ## Self-update
 
@@ -127,10 +127,12 @@ Shutdown has its own graceful window (`shutdown_timeout`, default 30 seconds). O
 - Checks for a new release immediately on startup, then every `update_check_interval` (default 86400 seconds).
 - Can also be triggered manually with `ekilied --update` or by a control-plane `self_update` job.
 - Only one update runs at a time. The startup check, the 24 hour ticker, the manual flag, and a control-plane job cannot interleave the binary swap.
-- Release assets are the Linux tarballs `ekilied-linux-amd64.tar.gz` and `ekilied-linux-arm64.tar.gz` plus `checksums.txt`, produced by `make release`.
+- Release assets are the Linux tarballs `ekilied-linux-amd64.tar.gz` and `ekilied-linux-arm64.tar.gz`, `checksums.txt`, and the signed `release-manifest.json` + `release-manifest.json.sig`, produced by `make release`.
 - On a systemd host the restart is queued with `systemctl --no-block restart ekilied` so the job result is reported before the process is stopped. Outside systemd the agent re-executes the new binary in place with `syscall.Exec`.
 - A failed restart is reported as a failed job instead of a silent success; the old binary keeps running and the next check retries.
-- Checksums are verified, but release artifacts are not cryptographically signed yet.
+- Release manifests are signed with Ed25519. The daemon verifies the signature, binds the manifest to the release tag, and only then checks the archive hash, smoke-tests the binary, and swaps it in. A missing signature, wrong tag, bad signature or hash mismatch aborts before the running binary is touched.
+- The verification key is embedded at build time. Builds without a key fail closed: self-update refuses to run instead of trusting a checksum from the same host.
+- See [Release signing](docs/release-signing.md) for key generation and rotation.
 
 ## Configuration
 
@@ -252,9 +254,12 @@ Requires Go 1.26 or newer. Builds use `CGO_ENABLED=0` (pure Go SQLite), `-trimpa
 | `make vuln` | `govulncheck ./...` (install with `go install golang.org/x/vuln/cmd/govulncheck@latest`) |
 | `make build-all` | Cross-build Linux, macOS, and Windows |
 | `make build-linux` | Cross-build Linux amd64 and arm64, packaged as tarballs |
-| `make release` | Tag and publish a GitHub release with Linux amd64 and arm64 tarballs plus `checksums.txt` |
+| `make release-key` | Generate an Ed25519 release signing key at `SIGNING_KEY` |
+| `make release` | Tag and publish a signed GitHub release with Linux amd64 and arm64 tarballs, `checksums.txt`, `release-manifest.json` and its signature |
 | `make release-all` | Same as `release`, but publishes all platforms |
 | `make checksums` | Regenerate SHA256 checksums in `build/` |
+| `make manifest` | Build `build/release-manifest.json` from the checksums |
+| `make sign` | Sign `build/release-manifest.json` with `SIGNING_KEY` |
 
 Custom version and commit:
 
@@ -290,7 +295,7 @@ apps/ekilied/
 │   │   ├── reexec_unix.go    syscall.Exec re-exec
 │   │   ├── reexec_windows.go Manual restart error on Windows
 │   │   ├── reexec_other.go   Manual restart error on other platforms
-│   │   ├── self_update.go    GitHub release check, download, checksum, binary swap
+│   │   ├── self_update.go    GitHub release check, signed manifest, binary swap
 │   │   ├── helpers.go        run(), splitLines(), formatting helpers
 │   │   ├── sites.go          Site create, delete, sync, and command runner
 │   │   ├── nginx.go          nginx install, config write/read, certbot

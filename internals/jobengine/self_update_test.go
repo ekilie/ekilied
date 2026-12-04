@@ -1,12 +1,18 @@
 package jobengine
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ekilie/ekilied/internals/releasesign"
 )
 
 // Regression tests for ekilie/ekilied#46: the 24h auto-update ticker and a
@@ -74,6 +80,85 @@ func TestSelfUpdateSequentialAfterFailure(t *testing.T) {
 	}
 	if updateInProgress.Load() {
 		t.Fatal("guard still held after sequential attempts")
+	}
+}
+
+func signedReleaseFixture(t *testing.T, archive []byte) (archivePath, manifestPath, signaturePath string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	previous := releasesign.PublicKeyBase64
+	releasesign.PublicKeyBase64 = releasesign.EncodePublicKey(pub)
+	t.Cleanup(func() { releasesign.PublicKeyBase64 = previous })
+
+	dir := t.TempDir()
+	archivePath = filepath.Join(dir, "ekilied-linux-amd64.tar.gz")
+	manifestPath = filepath.Join(dir, releasesign.ManifestAsset)
+	signaturePath = filepath.Join(dir, releasesign.SignatureAsset)
+	if err := os.WriteFile(archivePath, archive, 0644); err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+	sum := sha256.Sum256(archive)
+	manifest, err := releasesign.ManifestFromChecksums("v1.2.3", []byte(hex.EncodeToString(sum[:])+"  ekilied-linux-amd64.tar.gz\n"))
+	if err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	data, err := releasesign.MarshalManifest(manifest)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	sig := releasesign.Sign(data, priv)
+	if err := os.WriteFile(signaturePath, []byte(releasesign.EncodeSignature(sig)+"\n"), 0644); err != nil {
+		t.Fatalf("write signature: %v", err)
+	}
+	return archivePath, manifestPath, signaturePath
+}
+
+func TestVerifyReleaseAcceptsSignedArchive(t *testing.T) {
+	archivePath, manifestPath, signaturePath := signedReleaseFixture(t, []byte("real binary"))
+	if _, err := verifyRelease(archivePath, manifestPath, signaturePath, "ekilied-linux-amd64.tar.gz", "v1.2.3"); err != nil {
+		t.Fatalf("verifyRelease: %v", err)
+	}
+}
+
+// The attacker can recompute the archive hash and rewrite the manifest, but
+// cannot sign the new manifest. Verification must fail before any install.
+func TestVerifyReleaseRejectsTamperedArchiveWithRecomputedManifest(t *testing.T) {
+	archivePath, manifestPath, signaturePath := signedReleaseFixture(t, []byte("real binary"))
+
+	if err := os.WriteFile(archivePath, []byte("tampered binary"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("tampered binary"))
+	tamperedManifest, err := releasesign.ManifestFromChecksums("v1.2.3", []byte(hex.EncodeToString(sum[:])+"  ekilied-linux-amd64.tar.gz\n"))
+	if err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	data, err := releasesign.MarshalManifest(tamperedManifest)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := verifyRelease(archivePath, manifestPath, signaturePath, "ekilied-linux-amd64.tar.gz", "v1.2.3"); !errors.Is(err, releasesign.ErrInvalidSignature) {
+		t.Fatalf("error = %v, want ErrInvalidSignature", err)
+	}
+}
+
+func TestVerifyReleaseRejectsHashMismatch(t *testing.T) {
+	archivePath, manifestPath, signaturePath := signedReleaseFixture(t, []byte("real binary"))
+	if err := os.WriteFile(archivePath, []byte("tampered binary"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyRelease(archivePath, manifestPath, signaturePath, "ekilied-linux-amd64.tar.gz", "v1.2.3"); err == nil || !strings.Contains(err.Error(), "archive hash") {
+		t.Fatalf("error = %v, want archive hash mismatch", err)
 	}
 }
 
