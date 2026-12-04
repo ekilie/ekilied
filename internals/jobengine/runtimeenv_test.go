@@ -1,6 +1,8 @@
 package jobengine
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -111,6 +113,91 @@ func TestAugmentPathValue(t *testing.T) {
 	got = augmentPathValue("/usr/local/go/bin:/usr/bin", []string{"/usr/local/go/bin"}, exists)
 	if got != "/usr/local/go/bin:/usr/bin" {
 		t.Fatalf("augmentPathValue duplicated an entry: %q", got)
+	}
+}
+
+func testEnvMap(env []string) map[string]string {
+	values := make(map[string]string, len(env))
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			values[key] = value
+		}
+	}
+	return values
+}
+
+func TestSiteRuntimeEnvSetsSiteHomeAndCaches(t *testing.T) {
+	previousRoot := sitesRoot
+	sitesRoot = t.TempDir()
+	t.Cleanup(func() { sitesRoot = previousRoot })
+
+	// Force the defaults so the test does not inherit the developer's caches.
+	for _, key := range []string{"GOCACHE", "GOPATH", "XDG_CACHE_HOME", "npm_config_cache"} {
+		t.Setenv(key, "")
+	}
+
+	repoDir := filepath.Join(sitesRoot, "my-site", "current")
+	if err := os.MkdirAll(repoDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// A site .env may set HOME or PORT, but platform values must win. A real
+	// cache override is honored.
+	envFile := "HOME=/tmp/evil\nPORT=9999\nFEATURE=on\nGOCACHE=/custom/cache\n"
+	if err := os.WriteFile(filepath.Join(repoDir, ".env"), []byte(envFile), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	env := testEnvMap(siteRuntimeEnv("my-site", map[string]any{"port": float64(4100)}))
+	home := filepath.Join(sitesRoot, "my-site", ".home")
+
+	if env["HOME"] != home {
+		t.Fatalf("HOME = %q, want %q", env["HOME"], home)
+	}
+	if env["PORT"] != "4100" {
+		t.Fatalf("PORT = %q, want 4100", env["PORT"])
+	}
+	if env["SITE_NAME"] != "my-site" {
+		t.Fatalf("SITE_NAME = %q, want my-site", env["SITE_NAME"])
+	}
+	if env["FEATURE"] != "on" {
+		t.Fatalf("site .env entry missing: %q", env["FEATURE"])
+	}
+	if env["GOCACHE"] != "/custom/cache" {
+		t.Fatalf("GOCACHE = %q, want the site override", env["GOCACHE"])
+	}
+	for key, want := range map[string]string{
+		"XDG_CACHE_HOME":   filepath.Join(home, ".cache"),
+		"GOPATH":           filepath.Join(home, "go"),
+		"npm_config_cache": filepath.Join(home, ".npm"),
+	} {
+		if env[key] != want {
+			t.Errorf("%s = %q, want %q", key, env[key], want)
+		}
+	}
+	if info, err := os.Stat(home); err != nil || !info.IsDir() {
+		t.Fatalf("site HOME was not created: %v", err)
+	}
+}
+
+func TestSiteBuildCacheEnvSkipsExistingValues(t *testing.T) {
+	t.Setenv("GOPATH", "/daemon/gopath")
+	fileEnv := map[string]string{
+		"GOCACHE":        "/site/cache",
+		"XDG_CACHE_HOME": "/site/xdg",
+	}
+	got := siteBuildCacheEnv("/home/site", fileEnv)
+	if _, ok := got["GOPATH"]; ok {
+		t.Error("GOPATH from the daemon environment must not be replaced")
+	}
+	if _, ok := got["GOCACHE"]; ok {
+		t.Error("GOCACHE from the site .env must not be replaced")
+	}
+	if _, ok := got["XDG_CACHE_HOME"]; ok {
+		t.Error("XDG_CACHE_HOME from the site .env must not be replaced")
+	}
+	if got["npm_config_cache"] != "/home/site/.npm" {
+		t.Errorf("npm_config_cache = %q, want /home/site/.npm", got["npm_config_cache"])
 	}
 }
 
