@@ -138,6 +138,10 @@ func (e *Ekilied) Start() error {
 		log.Printf("[default] catch-all vhost not installed: %v", err)
 	}
 
+	// Make sure pm2 restores sites at boot. The process list itself is saved
+	// after each successful deploy.
+	jobengine.EnsurePM2Persistence(e.ctx)
+
 	dockerSvc, err := NewDockerService(e)
 	if err == nil {
 		e.docker = dockerSvc

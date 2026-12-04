@@ -195,6 +195,10 @@ func siteRuntimeEnv(siteName string, params map[string]any) []string {
 	platform := map[string]string{
 		"SITE_NAME": siteName,
 		"PORT":      strconv.Itoa(sitePort(params, fileEnv)),
+		// Deploys get a per-site HOME for build caches, so PM2_HOME must be
+		// pinned to the daemon's value. Otherwise pm2 starts a separate
+		// daemon per site and nothing is restored after a reboot.
+		"PM2_HOME": pm2Home(),
 	}
 	if home, err := siteHomeDir(siteName); err == nil {
 		if mkErr := ensureSiteHome(home); mkErr == nil {
