@@ -185,9 +185,30 @@ func mergeRuntimeEnv(base []string, fileEnv, platform map[string]string) []strin
 	return out
 }
 
+// siteBuildCacheEnv returns per-site cache locations as defaults. Keys already
+// present in the daemon environment or the site .env are left alone so a
+// project can point a cache somewhere else.
+func siteBuildCacheEnv(home string, fileEnv map[string]string) map[string]string {
+	cache := filepath.Join(home, ".cache")
+	defaults := map[string]string{
+		"XDG_CACHE_HOME":   cache,
+		"GOCACHE":          filepath.Join(cache, "go-build"),
+		"GOPATH":           filepath.Join(home, "go"),
+		"npm_config_cache": filepath.Join(home, ".npm"),
+	}
+	out := make(map[string]string, len(defaults))
+	for key, value := range defaults {
+		if os.Getenv(key) != "" || fileEnv[key] != "" {
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
 // siteRuntimeEnv is the environment for deploy scripts and commands: the daemon
-// environment plus the site .env plus PORT, SITE_NAME and HOME. Values are never
-// logged; only the process receives them.
+// environment plus the site .env plus PORT, SITE_NAME, HOME and per-site build
+// caches. Values are never logged; only the process receives them.
 func siteRuntimeEnv(siteName string, params map[string]any) []string {
 	content, _ := readEnvFile(siteName, params)
 	fileEnv := parseEnvContent(content)
@@ -199,6 +220,9 @@ func siteRuntimeEnv(siteName string, params map[string]any) []string {
 	if home, err := siteHomeDir(siteName); err == nil {
 		if mkErr := ensureSiteHome(home); mkErr == nil {
 			platform["HOME"] = home
+			for key, value := range siteBuildCacheEnv(home, fileEnv) {
+				platform[key] = value
+			}
 		}
 	}
 	return augmentEnvPath(mergeRuntimeEnv(os.Environ(), fileEnv, platform))
