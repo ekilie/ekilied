@@ -1,5 +1,6 @@
 .PHONY: all build build-all build-linux build-darwin clean test lint vuln run \
-        deps release release-all publish checksums
+        deps release release-all publish checksums manifest sign release-key \
+        check-signing-key
 
 # ── Variables ────────────────────────────────────────────────────────────────
 APP_NAME    := ekilied
@@ -9,9 +10,14 @@ NEXT_PATCH   = $(shell echo $(LATEST_TAG) | awk -F. '{printf "%s.%s.%d", $$1, $$
 VERSION     ?= $(if $(LATEST_TAG),$(NEXT_PATCH),v0.1.0)
 COMMIT      := $(shell git rev-parse --short HEAD 2>/dev/null || echo "dev")
 BUILD_DATE  := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
-LDFLAGS     := -s -w \
+# SIGNING_KEY is the offline Ed25519 release key. RELEASE_PUBLIC_KEY is derived
+# from it for release builds and embedded with ldflags. Development builds have
+# no embedded key, so their self-update fails closed.
+SIGNING_KEY ?= $(HOME)/.config/ekilied/release-signing.key
+BASE_LDFLAGS := -s -w \
 	-X 'github.com/ekilie/ekilied/internals/config.Version=$(VERSION)' \
 	-X 'github.com/ekilie/ekilied/internals/config.Commit=$(COMMIT)'
+LDFLAGS     := $(BASE_LDFLAGS)
 BUILD_FLAGS := -trimpath
 BUILD_DIR   := ./build
 CGO_ENABLED ?= 0
@@ -86,6 +92,37 @@ checksums:
 	if ls *.zip >/dev/null 2>&1; then shasum -a 256 *.zip >> checksums.txt; fi
 	@cat $(BUILD_DIR)/checksums.txt
 
+# ── Signed Release Manifest ──────────────────────────────────────────────────
+# The manifest binds the release tag to the archive hashes. The detached
+# Ed25519 signature is uploaded next to it and verified by the daemon before
+# any update is installed.
+manifest:
+	@echo "==> Building release manifest for $(VERSION)..."
+	go run ./cmd/release-sign manifest -tag "$(VERSION)" \
+		-checksums "$(BUILD_DIR)/checksums.txt" \
+		-out "$(BUILD_DIR)/$(RELEASE_MANIFEST)"
+
+sign:
+	@echo "==> Signing $(RELEASE_MANIFEST)..."
+	go run ./cmd/release-sign sign -key "$(SIGNING_KEY)" \
+		-in "$(BUILD_DIR)/$(RELEASE_MANIFEST)" \
+		-out "$(BUILD_DIR)/$(RELEASE_MANIFEST).sig"
+
+release-key:
+	@mkdir -p "$(dir $(SIGNING_KEY))"
+	go run ./cmd/release-sign keygen -out "$(SIGNING_KEY)"
+
+check-signing-key:
+	@test -f "$(SIGNING_KEY)" || { \
+		echo "missing release signing key: $(SIGNING_KEY)"; \
+		echo "create one with: make release-key"; \
+		exit 1; \
+	}
+	@test -n "$(RELEASE_PUBLIC_KEY)" || { \
+		echo "could not derive the release public key from $(SIGNING_KEY)"; \
+		exit 1; \
+	}
+
 # ── GitHub Release ───────────────────────────────────────────────────────────
 # ekilied is a Linux-only daemon, so `release` ships Linux builds only.
 # Usage:
@@ -93,14 +130,26 @@ checksums:
 #   make release VERSION=v0.2.0               # specific version (linux)
 #   make release VERSION=v0.2.0 FORCE=1       # overwrite existing (linux)
 #   make release-all [VERSION=...] [FORCE=1]  # all platforms (linux, darwin, windows)
+#
+# A release key is required. During key rotation set RELEASE_PUBLIC_KEY to a
+# comma-separated list of the old and new public keys.
 
-release: RELEASE_ASSETS = $(BUILD_DIR)/*.tar.gz $(BUILD_DIR)/checksums.txt
-release: clean build-linux checksums publish
+RELEASE_MANIFEST := release-manifest.json
+RELEASE_PUBLIC_KEY ?= $(shell go run ./cmd/release-sign pubkey -key "$(SIGNING_KEY)" 2>/dev/null)
 
-release-all: RELEASE_ASSETS = $(BUILD_DIR)/*.tar.gz $(BUILD_DIR)/*.zip $(BUILD_DIR)/checksums.txt
-release-all: clean build-all checksums publish
+release: LDFLAGS = $(BASE_LDFLAGS) -X 'github.com/ekilie/ekilied/internals/releasesign.PublicKeyBase64=$(RELEASE_PUBLIC_KEY)'
+release: RELEASE_ASSETS = $(BUILD_DIR)/*.tar.gz $(BUILD_DIR)/checksums.txt \
+	$(BUILD_DIR)/$(RELEASE_MANIFEST) $(BUILD_DIR)/$(RELEASE_MANIFEST).sig
+release: check-signing-key clean build-linux publish
 
-publish:
+release-all: LDFLAGS = $(BASE_LDFLAGS) -X 'github.com/ekilie/ekilied/internals/releasesign.PublicKeyBase64=$(RELEASE_PUBLIC_KEY)'
+release-all: RELEASE_ASSETS = $(BUILD_DIR)/*.tar.gz $(BUILD_DIR)/*.zip $(BUILD_DIR)/checksums.txt \
+	$(BUILD_DIR)/$(RELEASE_MANIFEST) $(BUILD_DIR)/$(RELEASE_MANIFEST).sig
+release-all: check-signing-key clean build-all publish
+
+# Publishing always depends on a signed manifest, so a direct `make publish`
+# cannot upload unsigned artifacts either.
+publish: check-signing-key checksums manifest sign
 	@echo "==> Tagging $(VERSION)..."
 	git tag -f $(VERSION)
 	git push origin $(VERSION) --force

@@ -488,8 +488,9 @@ CheckForUpdate(repo, current)
 
 SelfUpdate(repo, release)                      [guarded: one at a time]
   ├─ pick ekilied-<os>-<arch>.tar.gz asset
-  ├─ download archive + checksums.txt
-  ├─ verify SHA256 (streamed)
+  ├─ download archive + release-manifest.json + .sig
+  ├─ verify Ed25519 signature and manifest tag
+  ├─ verify archive SHA256 (streamed)
   ├─ extract, run <new binary> --version        smoke test
   └─ swap: self -> self.bak, new -> self
 
@@ -520,14 +521,15 @@ The daemon runs as root, so the trust boundaries are explicit.
 | Panics | Recover per job, report failed, keep serving | `jobengine.go` |
 | Error size | 8KB command tail, 4KB reported error | `helpers.go` |
 | Credentials | `agent.yml` mode 0600, atomic writes | `config.go` |
-| Update integrity | SHA256 checksums, smoke test | `self_update.go` |
+| Update integrity | Signed release manifest, SHA256, smoke test | `self_update.go`, `releasesign` |
 | Docker streaming | 5 streams, tail and line limits | `logstream.go` |
 
-Known gaps are tracked in the repository issue tracker. The most important ones for a
-new reader: release artifacts are checksum-verified but not signed, and command-level
-hardening (allowlists) is still open. The agent authenticates the WebSocket with an
-`Authorization: Bearer` header; the backend still accepts the old `?token=` query
-parameter for agents that have not updated yet.
+Known gaps are tracked in the repository issue tracker. Command-level hardening
+(allowlists) is still open. Release artifacts are signed with Ed25519 and the
+signing key is embedded at build time; see `docs/release-signing.md`. The agent
+authenticates the WebSocket with an `Authorization: Bearer` header; the backend
+still accepts the old `?token=` query parameter for agents that have not updated
+yet.
 
 ---
 

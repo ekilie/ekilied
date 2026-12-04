@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/ekilie/ekilied/internals/releasesign"
 )
 
 // ErrUpdateInProgress is returned by SelfUpdate when another update (from the
@@ -115,28 +117,35 @@ func SelfUpdate(repo string, release *GitHubRelease) error {
 	}
 	defer updateInProgress.Store(false)
 
+	// Refuse before any download: a binary without an embedded key cannot
+	// authenticate a release and must never install one.
+	if _, err := releasesign.PublicKeys(); err != nil {
+		return fmt.Errorf("self-update disabled: %w", err)
+	}
+
 	platform := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
 
-	// Find the archive URL for our platform
-	var archiveURL, archiveName string
+	// Find the archive and the signed manifest for this release.
+	var archiveURL, archiveName, manifestURL, signatureURL string
 	for _, asset := range release.Assets {
-		if strings.Contains(asset.Name, platform) && strings.HasSuffix(asset.Name, ".tar.gz") {
+		switch {
+		case strings.Contains(asset.Name, platform) && strings.HasSuffix(asset.Name, ".tar.gz"):
 			archiveURL = asset.BrowserDownloadURL
 			archiveName = asset.Name
-			break
+		case asset.Name == releasesign.ManifestAsset:
+			manifestURL = asset.BrowserDownloadURL
+		case asset.Name == releasesign.SignatureAsset:
+			signatureURL = asset.BrowserDownloadURL
 		}
 	}
 	if archiveURL == "" {
 		return fmt.Errorf("no binary found for %s in release %s", platform, release.TagName)
 	}
-
-	// Find checksums.txt
-	var checksumURL string
-	for _, asset := range release.Assets {
-		if asset.Name == "checksums.txt" {
-			checksumURL = asset.BrowserDownloadURL
-			break
-		}
+	if !validAssetName(archiveName) {
+		return fmt.Errorf("invalid release asset name %q", archiveName)
+	}
+	if manifestURL == "" || signatureURL == "" {
+		return fmt.Errorf("release %s is not signed: missing %s or %s", release.TagName, releasesign.ManifestAsset, releasesign.SignatureAsset)
 	}
 
 	tmpDir, err := os.MkdirTemp("", "ekilied-update-*")
@@ -146,25 +155,25 @@ func SelfUpdate(repo string, release *GitHubRelease) error {
 	defer os.RemoveAll(tmpDir)
 
 	archivePath := filepath.Join(tmpDir, archiveName)
+	manifestPath := filepath.Join(tmpDir, releasesign.ManifestAsset)
+	signaturePath := filepath.Join(tmpDir, releasesign.SignatureAsset)
 	log.Printf("[update] downloading %s ...", archiveURL)
 
 	if err := downloadFile(archivePath, archiveURL); err != nil {
 		return fmt.Errorf("download archive: %w", err)
 	}
-
-	// Verify checksum
-	if checksumURL != "" {
-		log.Printf("[update] verifying checksum...")
-		checksumPath := filepath.Join(tmpDir, "checksums.txt")
-		if err := downloadFile(checksumPath, checksumURL); err == nil {
-			if err := verifyChecksum(archivePath, checksumPath, archiveName); err != nil {
-				return fmt.Errorf("checksum: %w", err)
-			}
-			log.Printf("[update] checksum verified")
-		} else {
-			log.Printf("[update] warning: could not download checksums.txt: %v", err)
-		}
+	if err := downloadFile(manifestPath, manifestURL); err != nil {
+		return fmt.Errorf("download release manifest: %w", err)
 	}
+	if err := downloadFile(signaturePath, signatureURL); err != nil {
+		return fmt.Errorf("download release signature: %w", err)
+	}
+
+	log.Printf("[update] verifying release signature...")
+	if _, err := verifyRelease(archivePath, manifestPath, signaturePath, archiveName, release.TagName); err != nil {
+		return err
+	}
+	log.Printf("[update] release signature and archive hash verified")
 
 	// Extract the binary
 	extractDir := filepath.Join(tmpDir, "out")
@@ -255,9 +264,17 @@ func replaceBinary(selfPath, newBinaryPath string) error {
 	if err := os.Rename(selfPath, backupPath); err != nil {
 		return fmt.Errorf("backup current binary: %w", err)
 	}
+	if err := syncDir(targetDir); err != nil {
+		log.Printf("[update] warning: could not sync %s after backup: %v", targetDir, err)
+	}
 	if err := os.Rename(stagedPath, selfPath); err != nil {
-		os.Rename(backupPath, selfPath)
+		if restoreErr := os.Rename(backupPath, selfPath); restoreErr != nil {
+			return fmt.Errorf("replace binary: %w (restore backup: %v)", err, restoreErr)
+		}
 		return fmt.Errorf("replace binary: %w", err)
+	}
+	if err := syncDir(targetDir); err != nil {
+		log.Printf("[update] warning: could not sync %s after swap: %v", targetDir, err)
 	}
 	return nil
 }
@@ -284,29 +301,70 @@ func downloadFile(dst, url string) error {
 	return err
 }
 
-func verifyChecksum(archivePath, checksumPath, archiveName string) error {
+// validAssetName rejects path separators so a compromised GitHub API response
+// cannot make the updater write outside its temp directory.
+func validAssetName(name string) bool {
+	return name != "" && filepath.Base(name) == name && !strings.ContainsAny(name, `/\`)
+}
+
+// verifyRelease verifies the manifest signature, binds it to the release tag
+// and then checks the archive hash from the signed manifest. It returns only
+// after every check passes, so the caller never smoke-tests or installs an
+// unverified binary.
+func verifyRelease(archivePath, manifestPath, signaturePath, archiveName, expectedTag string) (*releasesign.Manifest, error) {
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("read release manifest: %w", err)
+	}
+	signatureBytes, err := os.ReadFile(signaturePath)
+	if err != nil {
+		return nil, fmt.Errorf("read release signature: %w", err)
+	}
+	signature, err := releasesign.DecodeSignature(signatureBytes)
+	if err != nil {
+		return nil, fmt.Errorf("decode release signature: %w", err)
+	}
+	manifest, err := releasesign.VerifyManifest(manifestBytes, signature, expectedTag)
+	if err != nil {
+		return nil, fmt.Errorf("release signature: %w", err)
+	}
+	expectedHash, ok := manifest.Assets[archiveName]
+	if !ok {
+		return nil, fmt.Errorf("release manifest does not cover %s", archiveName)
+	}
+	if err := verifySHA256(archivePath, expectedHash); err != nil {
+		return nil, fmt.Errorf("archive hash: %w", err)
+	}
+	return manifest, nil
+}
+
+// verifySHA256 streams the archive through sha256 and compares it with the
+// signed manifest entry.
+func verifySHA256(path, expected string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
 	hash := sha256.New()
-	data, err := os.ReadFile(archivePath)
-	if err != nil {
+	if _, err := io.Copy(hash, f); err != nil {
 		return err
 	}
-	hash.Write(data)
 	actual := hex.EncodeToString(hash.Sum(nil))
+	if !strings.EqualFold(actual, strings.TrimSpace(expected)) {
+		return fmt.Errorf("expected %s, got %s", expected, actual)
+	}
+	return nil
+}
 
-	checksumData, err := os.ReadFile(checksumPath)
+// syncDir flushes directory entries so a crash after the rename does not lose
+// the backup or the new binary.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
-
-	for _, line := range strings.Split(string(checksumData), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasSuffix(line, archiveName) {
-			parts := strings.Fields(line)
-			if len(parts) > 0 && parts[0] == actual {
-				return nil
-			}
-			return fmt.Errorf("expected %s, got %s for %s", parts[0], actual, archiveName)
-		}
-	}
-	return fmt.Errorf("checksum for %s not found", archiveName)
+	defer d.Close()
+	return d.Sync()
 }
