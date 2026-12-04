@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -40,7 +40,7 @@ func wsURL(srv *httptest.Server) string {
 // before connectOnce returns, so reconnects do not accumulate goroutines.
 func TestConnectOncePumpsExitOnDisconnect(t *testing.T) {
 	srv := newWSTestServer(t, func(conn *websocket.Conn, n int) {
-		// Let the handshake complete and the agent's pumps start, then drop.
+		// Let the handshake complete and the daemon's pumps start, then drop.
 		time.Sleep(50 * time.Millisecond)
 		conn.Close(websocket.StatusNormalClosure, "bye")
 	})

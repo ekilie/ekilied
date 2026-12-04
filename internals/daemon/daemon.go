@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -59,7 +59,7 @@ func (e *Ekilied) Config() *config.Config {
 	return e.cfg
 }
 
-func (e *Ekilied) Register() (sessionToken, agentID string, err error) {
+func (e *Ekilied) Register() (sessionToken, daemonID string, err error) {
 	return e.ws.Register(e.ctx, e.capabilityDTOs())
 }
 
@@ -81,7 +81,7 @@ func (e *Ekilied) capabilityDTOs() []dtos.Capability {
 
 // saveIdentity atomically replaces the stored identity with ident. The
 // delete and insert run in one transaction, so a crash or write error can
-// never leave the agent with no usable identity row.
+// never leave the daemon with no usable identity row.
 func saveIdentity(db *gorm.DB, ident *models.Identity) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&models.Identity{}).Error; err != nil {
@@ -97,15 +97,15 @@ func saveIdentity(db *gorm.DB, ident *models.Identity) error {
 // RegisterAndSave performs the one-time registration handshake and persists
 // the resulting identity. It is safe to call before Start.
 func (e *Ekilied) RegisterAndSave() error {
-	sessionToken, agentID, err := e.ws.Register(e.ctx, e.capabilityDTOs())
+	sessionToken, daemonID, err := e.ws.Register(e.ctx, e.capabilityDTOs())
 	if err != nil {
 		return fmt.Errorf("registration failed: %w", err)
 	}
 	e.cfg.SessionToken = sessionToken
-	e.cfg.AgentID = agentID
+	e.cfg.AgentID = daemonID
 
 	ident := &models.Identity{
-		AgentID:      agentID,
+		AgentID:      daemonID,
 		ServerID:     e.cfg.ServerID,
 		SessionToken: sessionToken,
 		APIURL:       e.cfg.APIURL,
@@ -117,7 +117,7 @@ func (e *Ekilied) RegisterAndSave() error {
 	if err := saveIdentity(e.db, ident); err != nil {
 		return fmt.Errorf("persist identity: %w", err)
 	}
-	log.Printf("identity persisted: agent_id=%s", agentID)
+	log.Printf("identity persisted: agent_id=%s", daemonID)
 	return nil
 }
 
@@ -178,7 +178,7 @@ func (e *Ekilied) Start() error {
 var (
 	checkForUpdateFunc = jobengine.CheckForUpdate
 	selfUpdateFunc     = jobengine.SelfUpdate
-	restartAgentFunc   = jobengine.RestartAgent
+	restartDaemonFunc  = jobengine.RestartDaemon
 )
 
 // updateCheckLoop checks for a new release immediately on startup, then every
@@ -205,7 +205,7 @@ func (e *Ekilied) updateCheckLoop() {
 }
 
 // checkAndUpdate runs one update check/apply cycle and reports whether the
-// loop should stop because the agent is restarting into a new binary.
+// loop should stop because the daemon is restarting into a new binary.
 func (e *Ekilied) checkAndUpdate(repo string) bool {
 	release, available, err := checkForUpdateFunc(repo, config.Version)
 	if err != nil {
@@ -226,7 +226,7 @@ func (e *Ekilied) checkAndUpdate(repo string) bool {
 		return false
 	}
 	log.Printf("[update] updated, restarting...")
-	if err := restartAgentFunc(e.ctx); err != nil {
+	if err := restartDaemonFunc(e.ctx); err != nil {
 		log.Printf("[update] restart failed: %v (old binary still running, will retry on next check)", err)
 		return false
 	}
@@ -246,7 +246,7 @@ func (e *Ekilied) Stop() {
 	e.StopWithTimeout(timeout)
 }
 
-// StopWithTimeout cancels the agent and waits at most timeout for its workers
+// StopWithTimeout cancels the daemon and waits at most timeout for its workers
 // and in-flight jobs. It always writes the disconnected presence state and
 // returns, even when a job ignores cancellation, so systemd does not have to
 // SIGKILL the daemon. Stragglers are reported by job ID for diagnosis.
@@ -316,7 +316,7 @@ func (e *Ekilied) heartbeatLoop() {
 }
 
 // dnsLoop checks resolution every five minutes and repairs it locally when it
-// is broken. It runs inside the agent, so recovery never depends on the
+// is broken. It runs inside the daemon, so recovery never depends on the
 // control plane being reachable.
 func (e *Ekilied) dnsLoop() {
 	hosts := dnsrepair.DefaultHosts(e.cfg.APIURL)

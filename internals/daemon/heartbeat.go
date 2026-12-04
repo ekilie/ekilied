@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"context"
@@ -31,24 +31,24 @@ func collectMetrics() dtos.HeartbeatMetrics {
 	hostInfo, _ := host.Info()
 	hostname, _ := os.Hostname()
 
-	agentUptime := int64(time.Since(startTime).Seconds())
+	daemonUptime := int64(time.Since(startTime).Seconds())
 
 	m := dtos.HeartbeatMetrics{
 		CPUPercent:         0.0,
 		MemoryPercent:      0.0,
 		DiskPercent:        0.0,
-		AgentUptimeSeconds: agentUptime,
+		AgentUptimeSeconds: daemonUptime,
 		AgentVersion:       config.Version,
 		Hostname:           hostname,
 	}
 
 	// UptimeSeconds is host uptime, matching the diagnostics job. If the host
-	// value is unavailable, fall back to the agent uptime and say so instead
+	// value is unavailable, fall back to the daemon uptime and say so instead
 	// of shipping a silent zero.
 	if hostUptime, err := hostUptimeFunc(); err == nil {
 		m.UptimeSeconds = int64(hostUptime)
 	} else {
-		m.UptimeSeconds = agentUptime
+		m.UptimeSeconds = daemonUptime
 		m.UptimeFallback = true
 	}
 

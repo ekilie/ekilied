@@ -21,7 +21,7 @@ func openTestDB(t *testing.T) {
 	}
 }
 
-// Regression test for ekilie/ekilied#45: an agent whose registration
+// Regression test for ekilie/ekilied#45: a daemon whose registration
 // succeeded but was never written to the config file must resume from the
 // locally saved identity instead of re-registering with a burned token.
 func TestRestoreSessionFromDB(t *testing.T) {

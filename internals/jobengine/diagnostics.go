@@ -22,7 +22,7 @@ func (e *JobEngine) runDiagnostics(ctx context.Context, jobID uint, action strin
 
 	hostname, _ := os.Hostname()
 	logf("[diag] hostname: %s", hostname)
-	logf("[diag] agent version: %s (commit: %s)", config.Version, config.Commit)
+	logf("[diag] daemon version: %s (commit: %s)", config.Version, config.Commit)
 	lb.flushNow()
 
 	// ── CPU ──

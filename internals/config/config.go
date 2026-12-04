@@ -88,7 +88,7 @@ func WithFlags(overrides FlagOverrides) ConfigOption {
 }
 
 type Config struct {
-	// Agent identity
+	// Daemon identity
 	ServerID          uint   `yaml:"server_id"`
 	AgentID           string `yaml:"agent_id"`
 	SessionToken      string `yaml:"session_token"`
@@ -219,8 +219,8 @@ func Load(path string, opts ...ConfigOption) (*Config, error) {
 	return cfg, nil
 }
 
-// deriveWsURL builds the agent WebSocket URL from the control plane API URL.
-// The backend serves the agent socket at /api/v1/agents/ws, so a bare host
+// deriveWsURL builds the daemon WebSocket URL from the control plane API URL.
+// The backend serves the daemon socket at /api/v1/agents/ws, so a bare host
 // must get the full path; an api_url that already includes /api/v1 (or the
 // full endpoint) must not get it twice.
 func deriveWsURL(apiURL string) (string, error) {
@@ -275,16 +275,16 @@ func (c *Config) HasSession() bool {
 }
 
 // SaveSession writes agent_id and session_token back to the YAML config file
-// after an in-process registration, so the agent can reconnect after a
+// after an in-process registration, so the daemon can reconnect after a
 // restart. All other keys, comments, and blank lines are preserved
 // byte-for-byte; only the two credential lines are replaced (or appended
 // when missing). The write is atomic (temp file + rename) and the file mode
 // is forced to 0600 since it now holds credentials.
-func SaveSession(path, agentID, sessionToken string) error {
+func SaveSession(path, daemonID, sessionToken string) error {
 	if path == "" {
 		return fmt.Errorf("config path is empty")
 	}
-	if agentID == "" || sessionToken == "" {
+	if daemonID == "" || sessionToken == "" {
 		return fmt.Errorf("agent_id and session_token are required")
 	}
 
@@ -293,13 +293,13 @@ func SaveSession(path, agentID, sessionToken string) error {
 		lines = strings.Split(string(data), "\n")
 	}
 
-	seenAgent, seenSession := false, false
+	seenDaemon, seenSession := false, false
 	out := make([]string, 0, len(lines)+2)
 	for _, line := range lines {
 		switch flatKeyOf(line) {
 		case "agent_id":
-			out = append(out, "agent_id: "+yamlScalar(agentID))
-			seenAgent = true
+			out = append(out, "agent_id: "+yamlScalar(daemonID))
+			seenDaemon = true
 		case "session_token":
 			out = append(out, "session_token: "+yamlScalar(sessionToken))
 			seenSession = true
@@ -307,8 +307,8 @@ func SaveSession(path, agentID, sessionToken string) error {
 			out = append(out, line)
 		}
 	}
-	if !seenAgent {
-		out = append(out, "agent_id: "+yamlScalar(agentID))
+	if !seenDaemon {
+		out = append(out, "agent_id: "+yamlScalar(daemonID))
 	}
 	if !seenSession {
 		out = append(out, "session_token: "+yamlScalar(sessionToken))

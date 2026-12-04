@@ -15,7 +15,7 @@ import (
 // the timeout is purely a safety net for a wedged dbus.
 const systemctlTimeout = 30 * time.Second
 
-// underSystemd reports whether the agent runs under systemd. It is a variable
+// underSystemd reports whether the daemon runs under systemd. It is a variable
 // (not a direct call) so tests can stub the environment.
 var underSystemd = detectSystemd
 
@@ -50,7 +50,7 @@ func detectSystemd() bool {
 	return err == nil && st.IsDir()
 }
 
-// RestartAgent restarts the agent process so a newly installed binary takes
+// RestartDaemon restarts the daemon process so a newly installed binary takes
 // effect.
 //
 // Under systemd it queues `systemctl restart ekilied` (non-blocking) and
@@ -60,7 +60,7 @@ func detectSystemd() bool {
 // on success it never returns, so the caller must report job success BEFORE
 // calling it. It returns an error only when the restart could not even be
 // attempted, in which case the old binary keeps running.
-func RestartAgent(ctx context.Context) error {
+func RestartDaemon(ctx context.Context) error {
 	if !underSystemd() {
 		log.Printf("[update] not running under systemd, re-execing new binary...")
 		return reexecSelfFunc()
@@ -75,7 +75,7 @@ func RestartAgent(ctx context.Context) error {
 	return nil
 }
 
-// finishSelfUpdate reports a successful self-update job and restarts the agent
+// finishSelfUpdate reports a successful self-update job and restarts the daemon
 // so the new binary takes effect.
 //
 // Ordering is restart-mode dependent: a systemd restart queues first and the
@@ -100,8 +100,8 @@ func (e *JobEngine) finishSelfUpdate(ctx context.Context, jobID uint, action str
 		// unexpected; it is returned (and logged loudly) below.
 		reportSuccess()
 	}
-	if err := RestartAgent(ctx); err != nil {
-		return fmt.Errorf("restart agent: %w", err)
+	if err := RestartDaemon(ctx); err != nil {
+		return fmt.Errorf("restart daemon: %w", err)
 	}
 	if underSystemd() {
 		// Restart queued; report before systemd stops this process.

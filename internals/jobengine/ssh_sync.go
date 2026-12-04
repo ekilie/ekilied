@@ -14,7 +14,7 @@ import (
 
 const (
 	// defaultSSHKeyStatePath stores the last applied sync version and the
-	// authorized_keys lines this agent installed. Manual keys are never added
+	// authorized_keys lines this daemon installed. Manual keys are never added
 	// to this file, so a sync can never remove them.
 	defaultSSHKeyStatePath = "/var/lib/ekilied/ssh_keys.json"
 
@@ -42,13 +42,13 @@ type SSHKeySyncResult struct {
 
 // sshKeyState is persisted at statePath. Managed is keyed by account name so
 // a key installed for root is not treated as managed for ubuntu when it was
-// placed there manually. Keys the agent did not append are never listed.
+// placed there manually. Keys the daemon did not append are never listed.
 type sshKeyState struct {
 	Version uint64              `json:"version"`
 	Managed map[string][]string `json:"managed,omitempty"`
 }
 
-// sshKeyManager serializes every SSH key mutation per agent. jobengine runs up
+// sshKeyManager serializes every SSH key mutation per daemon. jobengine runs up
 // to 10 jobs concurrently, so add, remove and sync must share this lock or a
 // delayed remove can delete a key that a later assign just installed.
 type sshKeyManager struct {
@@ -158,7 +158,7 @@ func (m *sshKeyManager) Add(publicKey string) error {
 }
 
 // Remove is the compatibility wrapper for ssh_key_remove. It only removes
-// keys this agent installed and tracked. A byte-identical manual key survives.
+// keys this daemon installed and tracked. A byte-identical manual key survives.
 func (m *sshKeyManager) Remove(publicKey string) error {
 	publicKey, err := normalizeSSHPublicKey(publicKey)
 	if err != nil {
@@ -312,7 +312,7 @@ func reconcileSSHAccount(account sshAccount, desired, managed []string) (added, 
 	for _, key := range desired {
 		desiredSet[key] = struct{}{}
 	}
-	// Track how many matching lines this agent installed. A user may append
+	// Track how many matching lines this daemon installed. A user may append
 	// an identical line manually, so removal must delete only our count and
 	// leave the manual duplicate in place.
 	managedCounts := make(map[string]int, len(managed))

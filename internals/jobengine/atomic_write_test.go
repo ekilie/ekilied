@@ -14,7 +14,7 @@ func TestWriteSecretFileSetsPrivateMode(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// Simulate a file created by an older agent.
+	// Simulate a file created by an older daemon.
 	if err := os.WriteFile(path, []byte("OLD=1\n"), 0644); err != nil {
 		t.Fatalf("seed env: %v", err)
 	}

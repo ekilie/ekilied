@@ -17,7 +17,7 @@ func writeFixture(t *testing.T, content string) string {
 }
 
 func TestSaveSessionUpdatesInPlace(t *testing.T) {
-	path := writeFixture(t, `# ekilie agent config
+	path := writeFixture(t, `# ekilie daemon config
 server_id: 42
 agent_id: agt_old
 session_token: old_token
@@ -35,7 +35,7 @@ poll_interval: 5
 	}
 	got := string(data)
 	for _, want := range []string{
-		"# ekilie agent config\n",
+		"# ekilie daemon config\n",
 		"server_id: 42\n",
 		"agent_id: agt_new\n",
 		"session_token: ek_session_new\n",
@@ -130,7 +130,7 @@ func TestSaveSessionValidation(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "agent.yml")
 	if err := SaveSession(path, "", "b"); err == nil {
-		t.Error("want error for empty agent id")
+		t.Error("want error for empty daemon id")
 	}
 	if err := SaveSession(path, "a", ""); err == nil {
 		t.Error("want error for empty session token")

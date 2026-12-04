@@ -1,4 +1,4 @@
-package agent
+package daemon
 
 import (
 	"path/filepath"
@@ -24,10 +24,10 @@ func openIdentityDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func seedIdentity(t *testing.T, db *gorm.DB, agentID string) {
+func seedIdentity(t *testing.T, db *gorm.DB, daemonID string) {
 	t.Helper()
 	err := db.Create(&models.Identity{
-		AgentID:      agentID,
+		AgentID:      daemonID,
 		ServerID:     1,
 		SessionToken: "old-token",
 		APIURL:       "https://old.example.com",
@@ -68,7 +68,7 @@ func TestSaveIdentityReplacesRow(t *testing.T) {
 }
 
 // Regression test for ekilie/ekilied#36: a failure between the delete and the
-// insert must not leave the agent with no identity row. The insert is failed
+// insert must not leave the daemon with no identity row. The insert is failed
 // with a trigger, which is what a crash or write error looks like to GORM.
 func TestSaveIdentityIsAtomic(t *testing.T) {
 	db := openIdentityDB(t)

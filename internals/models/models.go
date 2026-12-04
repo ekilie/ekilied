@@ -26,7 +26,7 @@ type Capability struct {
 }
 
 // AllModels returns the models AutoMigrate manages. Only models with readers
-// or writers belong here: the agent keeps in-flight jobs in memory
+// or writers belong here: the daemon keeps in-flight jobs in memory
 // (JobEngine.active and .dispatched), so job, site, and setting tables would
 // be migrated on every boot for nothing.
 //

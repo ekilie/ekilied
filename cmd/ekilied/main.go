@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/ekilie/ekilied/internals/agent"
 	"github.com/ekilie/ekilied/internals/config"
+	"github.com/ekilie/ekilied/internals/daemon"
 	"github.com/ekilie/ekilied/internals/jobengine"
 	"github.com/ekilie/ekilied/internals/models"
 	"github.com/ekilie/ekilied/pkg/database"
@@ -114,10 +114,10 @@ func parseFlags() Flags {
 	flag.BoolVar(&f.HelpFlag, "h", false, "print usage and exit (shorthand)")
 
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, `ekilied %s (%s) => Ekilie Cloud Platform Agent
+		fmt.Fprintf(os.Stderr, `ekilied %s (%s) => Ekilie Cloud Platform Daemon
 
 Usage:
-  ekilied [flags]                    Start the agent daemon
+  ekilied [flags]                    Start the daemon
   ekilied --setup [flags]           Run one-time registration setup
   ekilied --update                  Check for update and replace binary
   ekilied --version                 Print version and exit
@@ -168,8 +168,8 @@ func main() {
 		if err := jobengine.SelfUpdate(repo, release); err != nil {
 			log.Fatalf("[update] failed: %v", err)
 		}
-		log.Printf("[update] updated to %s: restart the agent to apply", release.TagName)
-		fmt.Printf("Updated to %s. Restart the agent: systemctl restart ekilied\n", release.TagName)
+		log.Printf("[update] updated to %s: restart the daemon to apply", release.TagName)
+		fmt.Printf("Updated to %s. Restart the daemon: systemctl restart ekilied\n", release.TagName)
 		os.Exit(0)
 	}
 
@@ -222,10 +222,10 @@ func main() {
 		}
 	}
 
-	// One agent instance for the whole boot. Building a throwaway agent to
+	// One daemon instance for the whole boot. Building a throwaway daemon to
 	// register and then a second one to run doubled the capability scan and
 	// the HTTP/WS clients, and left a crash window around the identity write.
-	e, err := agent.New(cfg, database.GetDB())
+	e, err := daemon.New(cfg, database.GetDB())
 	if err != nil {
 		log.Fatalf("failed to initialize: %v", err)
 	}
@@ -236,8 +236,8 @@ func main() {
 			log.Fatalf("registration failed: %v", err)
 		}
 		log.Printf("registration complete: agent_id=%s", cfg.AgentID)
-		// Persist the session so the agent reconnects after a restart.
-		// A failure here is fatal: continuing would strand the agent on
+		// Persist the session so the daemon reconnects after a restart.
+		// A failure here is fatal: continuing would strand the daemon on
 		// the next restart once the registration token is burned.
 		if err := config.SaveSession(f.ConfigPath, cfg.AgentID, cfg.SessionToken); err != nil {
 			log.Fatalf("failed to persist session to %s: %v", f.ConfigPath, err)
@@ -257,7 +257,7 @@ func main() {
 }
 
 // restoreSessionFromDB adopts the most recently saved identity (agent_id +
-// session_token, plus server_id when unset) into cfg. It heals agents whose
+// session_token, plus server_id when unset) into cfg. It heals daemons whose
 // registration succeeded but was never persisted to the config file.
 func restoreSessionFromDB(cfg *config.Config) error {
 	var ident models.Identity
@@ -306,9 +306,9 @@ func runSetup(f Flags) error {
 	defer database.Close()
 	database.AutoMigrate(models.AllModels()...)
 
-	e, err := agent.New(cfg, database.GetDB())
+	e, err := daemon.New(cfg, database.GetDB())
 	if err != nil {
-		return fmt.Errorf("agent: %w", err)
+		return fmt.Errorf("daemon: %w", err)
 	}
 
 	sessionToken, agentID, err := e.Register()
