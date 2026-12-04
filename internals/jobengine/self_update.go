@@ -141,6 +141,9 @@ func SelfUpdate(repo string, release *GitHubRelease) error {
 	if archiveURL == "" {
 		return fmt.Errorf("no binary found for %s in release %s", platform, release.TagName)
 	}
+	if !validAssetName(archiveName) {
+		return fmt.Errorf("invalid release asset name %q", archiveName)
+	}
 	if manifestURL == "" || signatureURL == "" {
 		return fmt.Errorf("release %s is not signed: missing %s or %s", release.TagName, releasesign.ManifestAsset, releasesign.SignatureAsset)
 	}
@@ -296,6 +299,12 @@ func downloadFile(dst, url string) error {
 
 	_, err = io.Copy(out, resp.Body)
 	return err
+}
+
+// validAssetName rejects path separators so a compromised GitHub API response
+// cannot make the updater write outside its temp directory.
+func validAssetName(name string) bool {
+	return name != "" && filepath.Base(name) == name && !strings.ContainsAny(name, `/\`)
 }
 
 // verifyRelease verifies the manifest signature, binds it to the release tag

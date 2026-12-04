@@ -98,6 +98,19 @@ func TestSelfUpdateSequentialAfterFailure(t *testing.T) {
 	}
 }
 
+func TestValidAssetNameRejectsPaths(t *testing.T) {
+	for _, name := range []string{"ekilied-linux-amd64.tar.gz", "release-manifest.json"} {
+		if !validAssetName(name) {
+			t.Errorf("validAssetName(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"", "../ekilied.tar.gz", "dist/ekilied.tar.gz", `dist\ekilied.tar.gz`} {
+		if validAssetName(name) {
+			t.Errorf("validAssetName(%q) = true, want false", name)
+		}
+	}
+}
+
 func signedReleaseFixture(t *testing.T, archive []byte) (archivePath, manifestPath, signaturePath string) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
