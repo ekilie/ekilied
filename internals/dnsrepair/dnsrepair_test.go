@@ -165,11 +165,11 @@ func TestRepairAppliesReachableResolverSubset(t *testing.T) {
 	if len(writes) != 1 {
 		t.Fatalf("writes = %d, want 1", len(writes))
 	}
-	if !strings.Contains(writes[0], "DNS=1.1.1.1 8.8.8.8") || strings.Contains(writes[0], "9.9.9.9") {
-		t.Fatalf("config = %q, want only reachable resolvers", writes[0])
+	if !strings.Contains(writes[0], "DNS=1.1.1.1 195.179.224.53 209.126.15.53 8.8.8.8") || strings.Contains(writes[0], "9.9.9.9") {
+		t.Fatalf("config = %q, want the reachable configured and public resolvers", writes[0])
 	}
 	joined := strings.Join(commands, "\n")
-	for _, want := range []string{"systemctl restart systemd-resolved", "resolvectl flush-caches", "resolvectl dns eth0 1.1.1.1 8.8.8.8"} {
+	for _, want := range []string{"systemctl restart systemd-resolved", "resolvectl flush-caches", "resolvectl dns eth0 1.1.1.1 195.179.224.53 209.126.15.53 8.8.8.8"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("commands missing %q:\n%s", want, joined)
 		}
@@ -222,6 +222,10 @@ func TestRepairForceAppliesWhenHealthy(t *testing.T) {
 }
 
 func TestRepairRestoresPreviousConfigWhenVerificationFails(t *testing.T) {
+	oldStatic := applyStaticFallback
+	applyStaticFallback = func(context.Context, []string) error { return errors.New("static fallback disabled") }
+	t.Cleanup(func() { applyStaticFallback = oldStatic })
+
 	var lookups atomic.Int32
 	writes := make([]string, 0, 2)
 	removes := 0
@@ -253,7 +257,7 @@ func TestRepairRestoresPreviousConfigWhenVerificationFails(t *testing.T) {
 	if result.Applied {
 		t.Fatalf("result = %+v, want applied=false after rollback", result)
 	}
-	if len(writes) != 2 || writes[1] != oldConfig || removes != 0 {
+	if len(writes) != 2 || writes[1] != oldConfig || removes != 1 {
 		t.Fatalf("writes=%v removes=%d, want old config restored", writes, removes)
 	}
 }
@@ -269,5 +273,121 @@ func TestParseResolvectlDNS(t *testing.T) {
 	got := parseResolvectlDNS("Global:\nLink 2 (eth0): 1.1.1.1 8.8.8.8\nLink 3 (docker0):")
 	if len(got) != 2 || got[0] != "1.1.1.1" || got[1] != "8.8.8.8" {
 		t.Fatalf("parsed = %v", got)
+	}
+}
+
+func TestRepairUsesProviderResolversWhenPublicDNSIsBlocked(t *testing.T) {
+	var lookups atomic.Int32
+	var wrote string
+	stubDNS(t,
+		func(context.Context, string) ([]string, error) {
+			if lookups.Add(1) < 3 {
+				return nil, errors.New("127.0.0.53: i/o timeout")
+			}
+			return []string{"1.2.3.4"}, nil
+		},
+		func(_ context.Context, resolver, _ string) (time.Duration, error) {
+			switch resolver {
+			case "195.179.224.53", "209.126.15.53":
+				return 15 * time.Millisecond, nil
+			default:
+				return 0, errors.New("public DNS blocked")
+			}
+		},
+		func(_ context.Context, name string, args ...string) (string, error) {
+			if name == "resolvectl" && len(args) > 0 && args[0] == "dns" {
+				return "Link 2 (eth0): 195.179.224.53 209.126.15.53", nil
+			}
+			return "", nil
+		},
+		func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		func(_ string, data []byte, _ os.FileMode) error {
+			wrote = string(data)
+			return nil
+		},
+		nil,
+		func() string { return "eth0" },
+	)
+	result, err := Repair(context.Background(), false, []string{"github.com"})
+	if err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	if !result.Applied || !result.Health.OK {
+		t.Fatalf("result = %+v", result)
+	}
+	if !strings.Contains(wrote, "DNS=195.179.224.53 209.126.15.53") || strings.Contains(wrote, "1.1.1.1") {
+		t.Fatalf("config = %q, want only the provider resolvers", wrote)
+	}
+}
+
+func TestRepairRestartsWedgedStub(t *testing.T) {
+	var lookups atomic.Int32
+	var commands []string
+	stubDNS(t,
+		func(context.Context, string) ([]string, error) {
+			if lookups.Add(1) == 1 {
+				return nil, errors.New("lookup github.com on 127.0.0.53:53: dial udp 127.0.0.53:53: i/o timeout")
+			}
+			return []string{"1.2.3.4"}, nil
+		},
+		func(context.Context, string, string) (time.Duration, error) {
+			t.Fatal("probe must not run after the stub recovers")
+			return 0, nil
+		},
+		func(_ context.Context, name string, args ...string) (string, error) {
+			commands = append(commands, name+" "+strings.Join(args, " "))
+			return "", nil
+		},
+		nil, nil, nil,
+		func() string {
+			t.Fatal("interface lookup must not run after the stub recovers")
+			return ""
+		},
+	)
+	result, err := Repair(context.Background(), false, []string{"github.com"})
+	if err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	if !result.Applied || !result.Health.OK {
+		t.Fatalf("result = %+v, want recovered health", result)
+	}
+	if !strings.Contains(strings.Join(commands, "\n"), "systemctl restart systemd-resolved") {
+		t.Fatalf("commands = %v, want a systemd-resolved restart", commands)
+	}
+}
+
+func TestRepairFallsBackToStaticResolvConf(t *testing.T) {
+	oldStatic := applyStaticFallback
+	called := false
+	applyStaticFallback = func(_ context.Context, resolvers []string) error {
+		called = true
+		if len(resolvers) == 0 {
+			t.Fatal("static fallback received no resolvers")
+		}
+		return nil
+	}
+	t.Cleanup(func() { applyStaticFallback = oldStatic })
+
+	var lookups atomic.Int32
+	stubDNS(t,
+		func(context.Context, string) ([]string, error) {
+			if lookups.Add(1) < 3 {
+				return nil, errors.New("still broken")
+			}
+			return []string{"1.2.3.4"}, nil
+		},
+		func(context.Context, string, string) (time.Duration, error) { return 10 * time.Millisecond, nil },
+		func(context.Context, string, ...string) (string, error) { return "", nil },
+		func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		func(string, []byte, os.FileMode) error { return nil },
+		nil,
+		func() string { return "eth0" },
+	)
+	result, err := Repair(context.Background(), false, []string{"github.com"})
+	if err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	if !called || !result.Applied || !result.Health.OK {
+		t.Fatalf("called=%v result=%+v, want static fallback recovery", called, result)
 	}
 }
