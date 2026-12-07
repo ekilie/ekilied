@@ -22,11 +22,17 @@ import (
 const (
 	// confPath is the persistent systemd-resolved drop-in.
 	confPath = "/etc/systemd/resolved.conf.d/99-ekilie-dns.conf"
+	// stubResolver is the systemd-resolved stub address.
+	stubResolver = "127.0.0.53"
 	// probeHost is the public name used to test a resolver.
 	probeHost = "github.com"
 	// defaultTimeout bounds one host lookup during health checks.
 	defaultTimeout = 5 * time.Second
 )
+
+// resolvConfPath is a variable so tests can point the static fallback at a
+// temporary file instead of the host resolver configuration.
+var resolvConfPath = "/etc/resolv.conf"
 
 var candidates = []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"}
 var fallbacks = []string{"149.112.112.112", "8.8.4.4"}
@@ -43,6 +49,8 @@ var (
 	defaultIface  = detectDefaultInterface
 	now           = time.Now
 	repairMu      sync.Mutex
+	// applyStaticFallback is a test hook for the last-resort static resolv.conf.
+	applyStaticFallback = applyStaticResolvConf
 )
 
 // Health is the DNS state included in heartbeats and job results.
@@ -116,14 +124,32 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 		return Result{Health: before, Reason: "dns healthy; current configuration preserved"}, nil
 	}
 
+	// A wedged systemd-resolved stub is common after a host or storage
+	// incident. Restart it and re-check before touching resolver config.
+	if !before.OK && shouldRestartResolved(before.Error) {
+		log.Printf("[dns] system resolver unhealthy (%s); restarting systemd-resolved", before.Error)
+		if out, err := runCommand(ctx, "systemctl", "restart", "systemd-resolved"); err != nil {
+			log.Printf("[dns] systemd-resolved restart failed: %v (%s)", err, strings.TrimSpace(out))
+		}
+		_, _ = runCommand(ctx, "resolvectl", "flush-caches")
+		recheck := Check(ctx, hosts, defaultTimeout)
+		if recheck.OK {
+			log.Printf("[dns] resolution recovered after restarting systemd-resolved")
+			return Result{Health: recheck, Applied: true, Reason: "restarted systemd-resolved; resolution recovered"}, nil
+		}
+		before = recheck
+	}
+
 	iface := defaultIface()
 	if iface == "" {
 		return Result{Health: before}, errors.New("no default route; cannot apply per-link DNS")
 	}
 
-	working := make([]string, 0, len(candidates))
-	latency := make(map[string]int64, len(candidates))
-	for _, resolver := range candidates {
+	allCandidates := repairCandidates(ctx)
+	log.Printf("[dns] repair candidates: %s", strings.Join(allCandidates, " "))
+	working := make([]string, 0, len(allCandidates))
+	latency := make(map[string]int64, len(allCandidates))
+	for _, resolver := range allCandidates {
 		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		took, err := probeResolver(probeCtx, resolver, probeHost)
 		cancel()
@@ -137,9 +163,10 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 	if len(working) == 0 {
 		return Result{
 			Health: before,
-			Reason: "public resolvers unreachable; current configuration preserved",
-		}, errors.New("no public DNS resolver answered; keeping current configuration")
+			Reason: "no configured or public resolver answered; current configuration preserved",
+		}, errors.New("no DNS resolver answered; keeping current configuration")
 	}
+	log.Printf("[dns] working resolvers: %s", strings.Join(working, " "))
 
 	oldConfig, readErr := readFile(confPath)
 	oldExists := readErr == nil
@@ -147,46 +174,90 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 		return Result{Health: before}, fmt.Errorf("read current DNS config: %w", readErr)
 	}
 
+	var applyErr error
+	changed := false
 	desired := buildConfig(working)
-	changed := !oldExists || string(oldConfig) != desired
-	if changed {
+	if !oldExists || string(oldConfig) != desired {
+		changed = true
 		if err := writeFile(confPath, []byte(desired), 0644); err != nil {
 			return Result{Health: before}, fmt.Errorf("write DNS config: %w", err)
 		}
 	}
 
-	if err := apply(ctx, iface, working); err != nil {
+	restoreApplied := func() {
 		restoreConfig(oldConfig, oldExists)
 		_, _ = runCommand(ctx, "systemctl", "restart", "systemd-resolved")
 		_, _ = runCommand(ctx, "resolvectl", "revert", iface)
-		return Result{Health: before, Changed: changed}, fmt.Errorf("apply DNS config: %w", err)
 	}
 
+	applyErr = apply(ctx, iface, working)
+	if applyErr != nil {
+		log.Printf("[dns] resolved apply failed: %v", applyErr)
+		restoreApplied()
+	} else {
+		after := Check(ctx, hosts, defaultTimeout)
+		result := Result{
+			Health:            after,
+			Applied:           true,
+			Changed:           changed,
+			ResolverLatencyMS: latency,
+		}
+		if len(working) < len(allCandidates) {
+			result.Reason = "using reachable resolver subset: " + strings.Join(working, " ")
+		}
+		if after.OK {
+			log.Printf("[dns] repaired with systemd-resolved; resolvers=%s latency=%dms", strings.Join(working, " "), after.LatencyMS)
+			return result, nil
+		}
+		log.Printf("[dns] resolved config did not restore resolution (%s); restoring and trying static resolv.conf", after.Error)
+		restoreApplied()
+	}
+
+	// Last resort: systemd-resolved is wedged or its stub is unreachable.
+	// Install a static resolv.conf so name resolution no longer depends on it.
+	snapshot, err := snapshotResolvConf()
+	if err != nil {
+		log.Printf("[dns] snapshot resolv.conf before static fallback: %v", err)
+		restored := Check(ctx, hosts, defaultTimeout)
+		return Result{
+			Health:  restored,
+			Applied: false,
+			Reason:  "repair failed; previous configuration restored",
+		}, fmt.Errorf("dns still unhealthy after repair: %v", err)
+	}
+	restoreStatic := func() {
+		restoreResolvConf(snapshot)
+		_, _ = runCommand(ctx, "systemctl", "enable", "--now", "systemd-resolved")
+	}
+	if err := applyStaticFallback(ctx, working); err != nil {
+		log.Printf("[dns] static resolv.conf fallback failed: %v", err)
+		restoreStatic()
+		restored := Check(ctx, hosts, defaultTimeout)
+		return Result{
+			Health:  restored,
+			Applied: false,
+			Reason:  "repair failed; previous configuration restored",
+		}, fmt.Errorf("dns still unhealthy after repair: %v", err)
+	}
 	after := Check(ctx, hosts, defaultTimeout)
-	result := Result{
-		Health:            after,
-		Applied:           true,
-		Changed:           changed,
-		ResolverLatencyMS: latency,
-	}
-	if len(working) < len(candidates) {
-		result.Reason = "using reachable resolver subset: " + strings.Join(working, " ")
-	}
 	if after.OK {
-		log.Printf("[dns] repaired; resolvers=%s latency=%dms", strings.Join(working, " "), after.LatencyMS)
-		return result, nil
+		log.Printf("[dns] repaired with static resolv.conf; resolvers=%s latency=%dms", strings.Join(working, " "), after.LatencyMS)
+		return Result{
+			Health:            after,
+			Applied:           true,
+			Changed:           true,
+			Reason:            "systemd-resolved could not recover; static resolv.conf installed",
+			ResolverLatencyMS: latency,
+		}, nil
 	}
-
-	// The new configuration did not fix resolution. Put the previous state
-	// back rather than leaving a system that may have been working differently.
-	restoreConfig(oldConfig, oldExists)
-	_, _ = runCommand(ctx, "systemctl", "restart", "systemd-resolved")
-	_, _ = runCommand(ctx, "resolvectl", "revert", iface)
+	log.Printf("[dns] static resolv.conf did not restore resolution: %s", after.Error)
+	restoreStatic()
 	restored := Check(ctx, hosts, defaultTimeout)
-	result.Health = restored
-	result.Applied = false
-	result.Reason = "repair did not restore resolution; previous configuration restored"
-	return result, fmt.Errorf("dns still unhealthy after repair: %s", after.Error)
+	return Result{
+		Health:  restored,
+		Applied: false,
+		Reason:  "static fallback failed; previous configuration restored",
+	}, fmt.Errorf("dns still unhealthy after static fallback: %s", after.Error)
 }
 
 func apply(ctx context.Context, iface string, resolvers []string) error {
@@ -207,6 +278,90 @@ func apply(ctx context.Context, iface string, resolvers []string) error {
 	return nil
 }
 
+// resolvConfSnapshot preserves the previous /etc/resolv.conf, including a
+// symlink to the systemd-resolved stub, so the static fallback can roll back.
+type resolvConfSnapshot struct {
+	exists  bool
+	symlink string
+	data    []byte
+	mode    os.FileMode
+}
+
+func snapshotResolvConf() (resolvConfSnapshot, error) {
+	info, err := os.Lstat(resolvConfPath)
+	if os.IsNotExist(err) {
+		return resolvConfSnapshot{}, nil
+	}
+	if err != nil {
+		return resolvConfSnapshot{}, err
+	}
+	snapshot := resolvConfSnapshot{exists: true, mode: info.Mode().Perm()}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(resolvConfPath)
+		if err != nil {
+			return resolvConfSnapshot{}, err
+		}
+		snapshot.symlink = target
+		return snapshot, nil
+	}
+	data, err := readFile(resolvConfPath)
+	if err != nil {
+		return resolvConfSnapshot{}, err
+	}
+	snapshot.data = data
+	return snapshot, nil
+}
+
+func restoreResolvConf(snapshot resolvConfSnapshot) {
+	_ = removeFile(resolvConfPath)
+	if !snapshot.exists {
+		return
+	}
+	if snapshot.symlink != "" {
+		_ = os.Symlink(snapshot.symlink, resolvConfPath)
+		return
+	}
+	mode := snapshot.mode
+	if mode == 0 {
+		mode = 0644
+	}
+	_ = writeFile(resolvConfPath, snapshot.data, mode)
+}
+
+// applyStaticResolvConf disables the systemd-resolved stub and installs a
+// regular /etc/resolv.conf using resolvers that were proven to answer.
+func applyStaticResolvConf(ctx context.Context, resolvers []string) error {
+	snapshot, err := snapshotResolvConf()
+	if err != nil {
+		return fmt.Errorf("snapshot resolv.conf: %w", err)
+	}
+	if _, err := runCommand(ctx, "systemctl", "disable", "--now", "systemd-resolved"); err != nil {
+		if _, stopErr := runCommand(ctx, "systemctl", "stop", "systemd-resolved"); stopErr != nil {
+			return fmt.Errorf("stop systemd-resolved: %w", err)
+		}
+	}
+	if err := removeFile(resolvConfPath); err != nil && !os.IsNotExist(err) {
+		restoreResolvConf(snapshot)
+		return fmt.Errorf("remove resolv.conf: %w", err)
+	}
+	if err := writeFile(resolvConfPath, []byte(buildStaticResolvConf(resolvers)), 0644); err != nil {
+		restoreResolvConf(snapshot)
+		_, _ = runCommand(ctx, "systemctl", "enable", "--now", "systemd-resolved")
+		return fmt.Errorf("write static resolv.conf: %w", err)
+	}
+	return nil
+}
+
+func buildStaticResolvConf(resolvers []string) string {
+	var b strings.Builder
+	b.WriteString("# Managed by ekilied: systemd-resolved could not recover.\n")
+	for _, resolver := range resolvers {
+		fmt.Fprintf(&b, "nameserver %s\n", resolver)
+	}
+	b.WriteString("options edns0 trust-ad\n")
+	return b.String()
+}
+
 func buildConfig(resolvers []string) string {
 	var b strings.Builder
 	b.WriteString("[Resolve]\n")
@@ -224,15 +379,58 @@ func restoreConfig(old []byte, existed bool) {
 }
 
 func currentResolvers(ctx context.Context) []string {
+	resolvers := append(resolvectlResolvers(ctx), resolvConfResolvers()...)
+	return sortedUniqueResolvers(resolvers)
+}
+
+func resolvectlResolvers(ctx context.Context) []string {
 	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := runCommand(cmdCtx, "resolvectl", "dns")
-	if err == nil {
-		if resolvers := parseResolvectlDNS(out); len(resolvers) > 0 {
-			return resolvers
-		}
+	if err != nil {
+		return nil
 	}
-	return resolvConfResolvers()
+	return parseResolvectlDNS(out)
+}
+
+// configuredResolvers returns every non-loopback upstream already known to
+// resolvectl or resolv.conf. Provider resolvers live here even when public DNS
+// is blocked, so repair must treat them as candidates.
+func configuredResolvers(ctx context.Context) []string {
+	resolvers := append(resolvectlResolvers(ctx), resolvConfResolvers()...)
+	return sortedUniqueResolvers(resolvers)
+}
+
+// repairCandidates puts configured upstreams first, then the public fallbacks.
+func repairCandidates(ctx context.Context) []string {
+	all := append(configuredResolvers(ctx), candidates...)
+	return sortedUniqueResolvers(all)
+}
+
+func sortedUniqueResolvers(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		ip := net.ParseIP(strings.TrimSpace(value))
+		if ip == nil || ip.IsLoopback() {
+			continue
+		}
+		value = ip.String()
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func shouldRestartResolved(errMsg string) bool {
+	msg := strings.ToLower(errMsg)
+	return strings.Contains(msg, stubResolver) ||
+		strings.Contains(msg, "stale file handle") ||
+		strings.Contains(msg, "connection refused")
 }
 
 func parseResolvectlDNS(out string) []string {
