@@ -15,6 +15,7 @@ import (
 	"github.com/ekilie/ekilied/internals/jobengine"
 	"github.com/ekilie/ekilied/internals/models"
 	"github.com/ekilie/ekilied/pkg/database"
+	"github.com/ekilie/ekilied/pkg/logging"
 )
 
 type Flags struct {
@@ -26,6 +27,7 @@ type Flags struct {
 	DBPath            string
 	DataDir           string
 	LogLevel          string
+	LogFormat         string
 	PollInterval      int
 	HeartbeatInterval int
 	AutoUpdate        optionalBool
@@ -98,6 +100,7 @@ func parseFlags() Flags {
 	flag.StringVar(&f.DBPath, "db-path", "", "path to SQLite database (default: <data-dir>/agent.db)")
 	flag.StringVar(&f.DataDir, "data-dir", "", "data directory (default: /opt/ekilie/agent)")
 	flag.StringVar(&f.LogLevel, "log-level", "", "log level: debug, info, warn, error")
+	flag.StringVar(&f.LogFormat, "log-format", "", "log format: text or json")
 
 	flag.IntVar(&f.PollInterval, "poll-interval", 0, "job poll interval in seconds (default: 5)")
 	flag.IntVar(&f.HeartbeatInterval, "heartbeat-interval", 0, "heartbeat interval in seconds (default: 30)")
@@ -173,8 +176,6 @@ func main() {
 		os.Exit(0)
 	}
 
-	log.Printf("ekilied %s (%s) starting", config.Version, config.Commit)
-
 	cfg, err := config.Load(f.ConfigPath, config.WithFlags(config.FlagOverrides{
 		APIURL:            f.APIURL,
 		WsURL:             f.WsURL,
@@ -183,6 +184,7 @@ func main() {
 		DBPath:            f.DBPath,
 		DataDir:           f.DataDir,
 		LogLevel:          f.LogLevel,
+		LogFormat:         f.LogFormat,
 		PollInterval:      f.PollInterval,
 		HeartbeatInterval: f.HeartbeatInterval,
 		AutoUpdate:        autoUpdateOverride(f),
@@ -192,14 +194,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
+	if err := logging.Init(cfg.LogLevel, cfg.LogFormat); err != nil {
+		log.Fatalf("invalid logging config: %v", err)
+	}
+	dlog := logging.For("main")
+	dlog.Info("daemon starting", "version", config.Version, "commit", config.Commit)
 
 	autoUpdateState := "disabled"
 	if cfg.AutoUpdate {
 		autoUpdateState = "enabled"
 	}
-	log.Printf("auto-update %s (source: %s)", autoUpdateState, cfg.AutoUpdateSource)
-	log.Printf("control plane %s (websocket %s)", cfg.APIURL, cfg.WsURL)
-	log.Printf("job poll interval: %ds", cfg.PollInterval)
+	dlog.Info("configuration loaded",
+		"auto_update", autoUpdateState,
+		"auto_update_source", cfg.AutoUpdateSource,
+		"api_url", cfg.APIURL,
+		"ws_url", cfg.WsURL,
+		"poll_interval_s", cfg.PollInterval,
+	)
 
 	dbCfg := database.DefaultConfig(cfg.DBPath)
 	if err := database.Connect(dbCfg); err != nil {
@@ -216,9 +227,9 @@ func main() {
 	// re-registration with an already-burned token.
 	if !cfg.HasSession() {
 		if err := restoreSessionFromDB(cfg); err != nil {
-			log.Printf("no saved session in local db: %v", err)
+			dlog.Info("no saved session in local database", "error", err)
 		} else {
-			log.Printf("resumed saved session from local db: agent_id=%s", cfg.AgentID)
+			dlog.Info("resumed saved session from local database", "agent_id", cfg.AgentID)
 		}
 	}
 
@@ -231,11 +242,11 @@ func main() {
 	}
 
 	if cfg.NeedsRegistration() {
-		log.Println("performing one-time registration handshake...")
+		dlog.Info("performing one-time registration handshake")
 		if err := e.RegisterAndSave(); err != nil {
 			log.Fatalf("registration failed: %v", err)
 		}
-		log.Printf("registration complete: agent_id=%s", cfg.AgentID)
+		dlog.Info("registration complete", "agent_id", cfg.AgentID)
 		// Persist the session so the daemon reconnects after a restart.
 		// A failure here is fatal: continuing would strand the daemon on
 		// the next restart once the registration token is burned.
@@ -250,9 +261,9 @@ func main() {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
+	got := <-sig
 
-	log.Println("shutting down...")
+	logging.For("main").Info("shutting down", "signal", got.String())
 	e.Stop()
 }
 

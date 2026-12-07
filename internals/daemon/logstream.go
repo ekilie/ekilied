@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -101,7 +100,7 @@ func (s *logStreams) len() int {
 // connectOnce waits for it before returning.
 func (c *WSClient) startLogStream(connCtx context.Context, pumps *sync.WaitGroup, payload json.RawMessage) {
 	if c.docker == nil {
-		log.Printf("[ws] [ts=%s] docker not available for log_stream", ts())
+		wsLog.Printf("[ws] [ts=%s] docker not available for log_stream", ts())
 		c.sendError("docker_not_available", "Docker is not installed on this server")
 		return
 	}
@@ -129,7 +128,7 @@ func (c *WSClient) startLogStream(connCtx context.Context, pumps *sync.WaitGroup
 	streamCtx, streamCancel := context.WithCancel(connCtx)
 	if ok, reason := c.streams.add(req.StreamID, streamCancel); !ok {
 		streamCancel()
-		log.Printf("[ws] [ts=%s] log_stream rejected: %s", ts(), reason)
+		wsLog.Printf("[ws] [ts=%s] log_stream rejected: %s", ts(), reason)
 		c.sendError("log_stream_rejected", reason)
 		return
 	}
@@ -141,7 +140,7 @@ func (c *WSClient) startLogStream(connCtx context.Context, pumps *sync.WaitGroup
 		c.streamContainerLogs(streamCtx, req)
 	}()
 
-	log.Printf("[ws] [ts=%s] log stream started: container=%s tail=%d stream_id=%s active=%d",
+	wsLog.Printf("[ws] [ts=%s] log stream started: container=%s tail=%d stream_id=%s active=%d",
 		ts(), req.Container, req.Tail, req.StreamID, c.streams.len())
 }
 
@@ -152,13 +151,13 @@ func (c *WSClient) stopLogStream(payload json.RawMessage) {
 		StreamID string `json:"stream_id"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil || req.StreamID == "" {
-		log.Printf("[ws] [ts=%s] log_stream_stop: invalid payload", ts())
+		wsLog.Printf("[ws] [ts=%s] log_stream_stop: invalid payload", ts())
 		return
 	}
 	if c.streams.stop(req.StreamID) {
-		log.Printf("[ws] [ts=%s] log_stream_stop: stream %s cancelled", ts(), req.StreamID)
+		wsLog.Printf("[ws] [ts=%s] log_stream_stop: stream %s cancelled", ts(), req.StreamID)
 	} else {
-		log.Printf("[ws] [ts=%s] log_stream_stop: unknown stream %s", ts(), req.StreamID)
+		wsLog.Printf("[ws] [ts=%s] log_stream_stop: unknown stream %s", ts(), req.StreamID)
 	}
 }
 
@@ -198,7 +197,7 @@ func (c *WSClient) streamContainerLogs(streamCtx context.Context, req logStreamR
 			case c.egressLow <- msg:
 				linesSent.Add(1)
 			default:
-				log.Printf("[ws] [ts=%s] log_stream %s: egressLow full, dropping line", ts(), req.StreamID)
+				wsLog.Printf("[ws] [ts=%s] log_stream %s: egressLow full, dropping line", ts(), req.StreamID)
 			}
 		}
 	}()
@@ -212,9 +211,9 @@ func (c *WSClient) streamContainerLogs(streamCtx context.Context, req logStreamR
 	forwarder.Wait()
 
 	if err != nil {
-		log.Printf("[ws] [ts=%s] log stream %s ended: %v (sent %d lines)", ts(), req.StreamID, err, linesSent.Load())
+		wsLog.Printf("[ws] [ts=%s] log stream %s ended: %v (sent %d lines)", ts(), req.StreamID, err, linesSent.Load())
 	} else {
-		log.Printf("[ws] [ts=%s] log stream %s completed (sent %d lines)", ts(), req.StreamID, linesSent.Load())
+		wsLog.Printf("[ws] [ts=%s] log stream %s completed (sent %d lines)", ts(), req.StreamID, linesSent.Load())
 	}
 }
 

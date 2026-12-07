@@ -2,7 +2,6 @@ package jobengine
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"

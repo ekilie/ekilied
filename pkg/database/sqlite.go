@@ -2,7 +2,7 @@ package database
 
 import (
 	"fmt"
-	"log"
+	"github.com/ekilie/ekilied/pkg/logging"
 	"os"
 	"path/filepath"
 	"time"
@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+var log = logging.For("database")
 
 type Config struct {
 	Path            string

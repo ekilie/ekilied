@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"math/rand/v2"
 	"net/http"
 	"sync"
@@ -17,7 +16,10 @@ import (
 	"github.com/ekilie/ekilied/internals/config"
 	"github.com/ekilie/ekilied/internals/dtos"
 	"github.com/ekilie/ekilied/internals/jobengine"
+	"github.com/ekilie/ekilied/pkg/logging"
 )
+
+var wsLog = logging.For("websocket")
 
 // Connection limits. Job payloads can carry deploy scripts and env maps, so
 // the WebSocket read limit is far above the library default of 32KB. The write
@@ -216,10 +218,10 @@ func (c *WSClient) Register(ctx context.Context, capabilities []dtos.Capability)
 	}
 	if result.PollInterval > 0 {
 		c.cfg.PollInterval = result.PollInterval
-		log.Printf("control plane set poll interval to %ds", result.PollInterval)
+		wsLog.Printf("control plane set poll interval to %ds", result.PollInterval)
 	}
 
-	log.Printf("registered: agent_id=%s", result.AgentID)
+	wsLog.Printf("registered: agent_id=%s", result.AgentID)
 	return result.SessionToken, result.AgentID, nil
 }
 
@@ -241,12 +243,12 @@ func (c *WSClient) Connect(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("[ws] [ts=%s] connect loop exiting (context done)", ts())
+			wsLog.Info("websocket connect loop exiting", "event", "ws_connect_loop_exit")
 			return
 		default:
 		}
 
-		log.Printf("[ws] [ts=%s] attempting connection to %s", ts(), c.cfg.WsURL)
+		wsLog.Info("websocket connecting", "event", "ws_connect_attempt", "url", c.cfg.WsURL, "attempt", attempt)
 		startedAt := time.Now()
 		err := c.connectOnce(ctx)
 		if time.Since(startedAt) >= reconnectResetAfter {
@@ -255,13 +257,13 @@ func (c *WSClient) Connect(ctx context.Context) {
 			attempt = 0
 		}
 		if err == nil {
-			log.Printf("[ws] [ts=%s] connectOnce returned nil (shouldn't happen)", ts())
+			wsLog.Printf("[ws] [ts=%s] connectOnce returned nil (shouldn't happen)", ts())
 			continue
 		}
 
 		delay := reconnectDelay(attempt)
 		attempt++
-		log.Printf("[ws] [ts=%s] disconnected: %v, retrying in %s", ts(), err, delay)
+		wsLog.Warn("websocket disconnected", "event", "ws_disconnect", "error", err, "retry_in", delay, "attempt", attempt)
 
 		timer := time.NewTimer(delay)
 		select {
@@ -304,7 +306,7 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 
 	// Auth travels in the Authorization header. The token is never put in the
 	// URL query string, so it cannot leak into proxy access logs or journald.
-	log.Printf("[ws] [ts=%s] dialing %s", ts(), c.cfg.WsURL)
+	wsLog.Info("websocket dialing", "event", "ws_dial", "url", c.cfg.WsURL)
 	conn, _, err := websocket.Dial(connCtx, c.cfg.WsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{
 			"User-Agent":    []string{"ekilied/1.0"},
@@ -315,7 +317,7 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 		return fmt.Errorf("dial: %w", err)
 	}
 	conn.SetReadLimit(wsReadLimit)
-	log.Printf("[ws] [ts=%s] connected (read limit %d bytes)", ts(), wsReadLimit)
+	wsLog.Info("websocket connected", "event", "ws_connected", "read_limit", wsReadLimit)
 
 	c.setConn(conn)
 	c.connected.Store(true)
@@ -326,7 +328,7 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 	go func() {
 		defer pumps.Done()
 		defer func() {
-			log.Printf("[ws] [ts=%s] read pump exiting", ts())
+			wsLog.Printf("[ws] [ts=%s] read pump exiting", ts())
 			close(readCh)
 		}()
 		for {
@@ -334,17 +336,17 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 			if err != nil {
 				closeStatus := websocket.CloseStatus(err)
 				if closeStatus == -1 {
-					log.Printf("[ws] [ts=%s] read error: %v", ts(), err)
+					wsLog.Warn("websocket read error", "event", "ws_read_error", "error", err)
 				} else {
-					log.Printf("[ws] [ts=%s] connection closed (status=%d)", ts(), closeStatus)
+					wsLog.Info("websocket closed", "event", "ws_closed", "close_status", closeStatus)
 				}
 				return
 			}
-			log.Printf("[ws] [ts=%s] recv %d bytes", ts(), len(msg))
+			wsLog.Printf("[ws] [ts=%s] recv %d bytes", ts(), len(msg))
 			select {
 			case readCh <- msg:
 			default:
-				log.Printf("[ws] [ts=%s] read buffer full (cap=%d), dropping message", ts(), cap(readCh))
+				wsLog.Printf("[ws] [ts=%s] read buffer full (cap=%d), dropping message", ts(), cap(readCh))
 			}
 		}
 	}()
@@ -353,15 +355,15 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 	pumps.Add(1)
 	go func() {
 		defer pumps.Done()
-		defer func() { log.Printf("[ws] [ts=%s] egress pump exiting", ts()) }()
+		defer func() { wsLog.Printf("[ws] [ts=%s] egress pump exiting", ts()) }()
 		for {
 			select {
 			case <-connCtx.Done():
 				return
 			case msg := <-c.egress:
-				log.Printf("[ws] [ts=%s] send (high) %d bytes", ts(), len(msg))
+				wsLog.Printf("[ws] [ts=%s] send (high) %d bytes", ts(), len(msg))
 				if err := c.writeMessage(connCtx, conn, msg); err != nil {
-					log.Printf("[ws] [ts=%s] write error (high): %v", ts(), err)
+					wsLog.Warn("websocket write failed", "event", "ws_write_error", "priority", "high", "error", err)
 					conn.CloseNow()
 					return
 				}
@@ -370,9 +372,9 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				for {
 					select {
 					case high := <-c.egress:
-						log.Printf("[ws] [ts=%s] send (high->low drain) %d bytes", ts(), len(high))
+						wsLog.Printf("[ws] [ts=%s] send (high->low drain) %d bytes", ts(), len(high))
 						if err := c.writeMessage(connCtx, conn, high); err != nil {
-							log.Printf("[ws] [ts=%s] write error (drain): %v", ts(), err)
+							wsLog.Warn("websocket write failed", "event", "ws_write_error", "priority", "drain", "error", err)
 							conn.CloseNow()
 							return
 						}
@@ -381,9 +383,9 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 					}
 				}
 			writeLow:
-				log.Printf("[ws] [ts=%s] send (low) %d bytes", ts(), len(msg))
+				wsLog.Printf("[ws] [ts=%s] send (low) %d bytes", ts(), len(msg))
 				if err := c.writeMessage(connCtx, conn, msg); err != nil {
-					log.Printf("[ws] [ts=%s] write error (low): %v", ts(), err)
+					wsLog.Warn("websocket write failed", "event", "ws_write_error", "priority", "low", "error", err)
 					conn.CloseNow()
 					return
 				}
@@ -400,16 +402,16 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 		for {
 			select {
 			case <-pingTicker.C:
-				log.Printf("[ws] [ts=%s] sending ping", ts())
+				wsLog.Printf("[ws] [ts=%s] sending ping", ts())
 				pingCtx, cancel := context.WithTimeout(connCtx, wsPingTimeout)
 				err := conn.Ping(pingCtx)
 				cancel()
 				if err != nil {
-					log.Printf("[ws] [ts=%s] ping error: %v", ts(), err)
+					wsLog.Warn("websocket ping failed", "event", "ws_ping_error", "error", err)
 					conn.CloseNow()
 					return
 				}
-				log.Printf("[ws] [ts=%s] ping ok (pong received)", ts())
+				wsLog.Printf("[ws] [ts=%s] ping ok (pong received)", ts())
 			case <-connCtx.Done():
 				return
 			}
@@ -423,12 +425,12 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 			Payload json.RawMessage `json:"payload"`
 		}
 		if err := json.Unmarshal(msg, &envelope); err != nil {
-			log.Printf("[ws] [ts=%s] unmarshal error: %v", ts(), err)
+			wsLog.Printf("[ws] [ts=%s] unmarshal error: %v", ts(), err)
 			continue
 		}
 
 		t := ts()
-		log.Printf("[ws] [ts=%s] recv type=%s payload=%d bytes", t, envelope.Type, len(envelope.Payload))
+		wsLog.Printf("[ws] [ts=%s] recv type=%s payload=%d bytes", t, envelope.Type, len(envelope.Payload))
 
 		switch envelope.Type {
 		case "job":
@@ -436,10 +438,10 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				JobID uint `json:"job_id"`
 			}
 			if err := json.Unmarshal(envelope.Payload, &job); err != nil {
-				log.Printf("[ws] [ts=%s] job unmarshal error: %v", t, err)
+				wsLog.Printf("[ws] [ts=%s] job unmarshal error: %v", t, err)
 				continue
 			}
-			log.Printf("[ws] [ts=%s] job trigger: id=%d", t, job.JobID)
+			wsLog.Info("job trigger received", "event", "job_trigger", "job_id", job.JobID)
 			go c.onJob(c.rootCtx, job.JobID)
 
 		case "job_full":
@@ -450,15 +452,14 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				Timeout int            `json:"timeout"`
 			}
 			if err := json.Unmarshal(envelope.Payload, &job); err != nil {
-				log.Printf("[ws] [ts=%s] job_full unmarshal error: %v", t, err)
+				wsLog.Printf("[ws] [ts=%s] job_full unmarshal error: %v", t, err)
 				continue
 			}
-			log.Printf(
-				"[ws] [ts=%s] job_full: id=%d action=%s %s",
-				t,
-				job.JobID,
-				job.Action,
-				jobParamKeyList(job.Params),
+			wsLog.Info("job payload received",
+				"event", "job_full",
+				"job_id", job.JobID,
+				"action", job.Action,
+				"param_keys", jobParamKeyList(job.Params),
 			)
 			if c.onJobFull != nil {
 				go c.onJobFull(c.rootCtx, job.JobID, job.Action, job.Params, job.Timeout)
@@ -475,24 +476,24 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 				c.cfg.SessionToken = payload.NewToken
 				// Never log any part of the token; rotated tokens are still
 				// live credentials.
-				log.Printf("[ws] [ts=%s] token rotated (%d chars)", t, len(payload.NewToken))
+				wsLog.Info("session token rotated", "event", "token_rotated", "chars", len(payload.NewToken))
 			} else {
-				log.Printf("[ws] [ts=%s] token_rotated: empty token ignored", t)
+				wsLog.Printf("[ws] [ts=%s] token_rotated: empty token ignored", t)
 			}
 
 		case "job_cancelled":
-			log.Printf("[ws] [ts=%s] job_cancelled (handling pending)", t)
+			wsLog.Printf("[ws] [ts=%s] job_cancelled (handling pending)", t)
 
 		case "list_containers":
-			log.Printf("[ws] [ts=%s] list_containers requested", t)
+			wsLog.Printf("[ws] [ts=%s] list_containers requested", t)
 			if c.docker == nil {
-				log.Printf("[ws] [ts=%s] docker not available for list_containers", t)
+				wsLog.Printf("[ws] [ts=%s] docker not available for list_containers", t)
 				c.sendError("docker_not_available", "Docker is not installed on this server")
 				continue
 			}
 			containers, err := c.docker.ListContainers(connCtx)
 			if err != nil {
-				log.Printf("[ws] [ts=%s] list containers error: %v", t, err)
+				wsLog.Printf("[ws] [ts=%s] list containers error: %v", t, err)
 				c.sendError("docker_error", err.Error())
 				continue
 			}
@@ -502,15 +503,15 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 			}
 			resp, err := containerListWSMessage(infos)
 			if err != nil {
-				log.Printf("[ws] [ts=%s] list_containers: marshal error: %v", t, err)
+				wsLog.Printf("[ws] [ts=%s] list_containers: marshal error: %v", t, err)
 				c.sendError("marshal_error", err.Error())
 				continue
 			}
-			log.Printf("[ws] [ts=%s] list_containers: found %d, sending response (%d bytes)", t, len(infos), len(resp))
+			wsLog.Printf("[ws] [ts=%s] list_containers: found %d, sending response (%d bytes)", t, len(infos), len(resp))
 			select {
 			case c.egressLow <- resp:
 			default:
-				log.Printf("[ws] [ts=%s] list_containers: egressLow full, dropping response", t)
+				wsLog.Printf("[ws] [ts=%s] list_containers: egressLow full, dropping response", t)
 			}
 
 		case "log_stream":
@@ -522,7 +523,7 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 			c.stopLogStream(envelope.Payload)
 
 		default:
-			log.Printf("[ws] [ts=%s] unknown message type: %s", t, envelope.Type)
+			wsLog.Printf("[ws] [ts=%s] unknown message type: %s", t, envelope.Type)
 		}
 	}
 
@@ -535,7 +536,7 @@ func (c *WSClient) connectOnce(ctx context.Context) error {
 
 	c.connected.Store(false)
 	c.setConn(nil)
-	log.Printf("[ws] [ts=%s] read channel closed, connection ending", ts())
+	wsLog.Printf("[ws] [ts=%s] read channel closed, connection ending", ts())
 	return fmt.Errorf("connection closed")
 }
 
@@ -572,16 +573,16 @@ func (c *WSClient) SendHeartbeat(ctx context.Context, daemonID, sessionToken str
 		if msg, err := heartbeatWSMessage(heartbeat); err == nil {
 			select {
 			case c.egress <- msg:
-				log.Printf("[ws] [ts=%s] heartbeat sent via WS cpu=%.1f%% mem=%.1f%%", t, metrics.CPUPercent, metrics.MemoryPercent)
+				wsLog.Debug("heartbeat sent", "event", "heartbeat_sent", "transport", "ws", "cpu_percent", metrics.CPUPercent, "memory_percent", metrics.MemoryPercent)
 				return nil
 			default:
-				log.Printf("[ws] [ts=%s] WS egress full, falling back to HTTP heartbeat", t)
+				wsLog.Printf("[ws] [ts=%s] WS egress full, falling back to HTTP heartbeat", t)
 			}
 		} else {
-			log.Printf("[ws] [ts=%s] heartbeat marshal error: %v, falling back to HTTP", t, err)
+			wsLog.Printf("[ws] [ts=%s] heartbeat marshal error: %v, falling back to HTTP", t, err)
 		}
 	} else {
-		log.Printf("[ws] [ts=%s] WS not connected, falling back to HTTP heartbeat", t)
+		wsLog.Printf("[ws] [ts=%s] WS not connected, falling back to HTTP heartbeat", t)
 	}
 
 	// HTTP fallback. This is the only other marshal of the request, and only
@@ -596,21 +597,21 @@ func (c *WSClient) SendHeartbeat(ctx context.Context, daemonID, sessionToken str
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		log.Printf("[ws] [ts=%s] HTTP heartbeat error: %v", t, err)
+		wsLog.Printf("[ws] [ts=%s] HTTP heartbeat error: %v", t, err)
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		log.Printf("[ws] [ts=%s] HTTP heartbeat failed: status=%d", t, resp.StatusCode)
+		wsLog.Printf("[ws] [ts=%s] HTTP heartbeat failed: status=%d", t, resp.StatusCode)
 		return fmt.Errorf("heartbeat HTTP %d", resp.StatusCode)
 	}
 
 	var result dtos.HeartbeatResponse
 	if err := decodeLimitedJSON(resp, &result); err == nil && result.PendingJobsCount > 0 {
-		log.Printf("[ws] [ts=%s] HTTP heartbeat ok, %d pending job(s)", t, result.PendingJobsCount)
+		wsLog.Printf("[ws] [ts=%s] HTTP heartbeat ok, %d pending job(s)", t, result.PendingJobsCount)
 	} else {
-		log.Printf("[ws] [ts=%s] HTTP heartbeat ok", t)
+		wsLog.Printf("[ws] [ts=%s] HTTP heartbeat ok", t)
 	}
 	return nil
 }
@@ -620,13 +621,13 @@ func (c *WSClient) SendHeartbeat(ctx context.Context, daemonID, sessionToken str
 // PollJobs fetches all pending jobs from the control plane via GET /agents/jobs.
 func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobSummary, error) {
 	t := ts()
-	log.Printf("[http] [ts=%s] polling jobs from %s/agents/jobs", t, c.cfg.APIURL)
+	wsLog.Printf("[http] [ts=%s] polling jobs from %s/agents/jobs", t, c.cfg.APIURL)
 	req, _ := http.NewRequestWithContext(ctx, "GET", c.cfg.APIURL+"/agents/jobs", nil)
 	req.Header.Set("Authorization", "Bearer "+c.cfg.SessionToken)
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		log.Printf("[http] [ts=%s] poll jobs error: %v", t, err)
+		wsLog.Printf("[http] [ts=%s] poll jobs error: %v", t, err)
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -635,13 +636,13 @@ func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobSummary, error) {
 		Data []dtos.JobSummary `json:"data"`
 	}
 	if err := decodeLimitedJSON(resp, &result); err != nil {
-		log.Printf("[http] [ts=%s] poll jobs decode error: %v", t, err)
+		wsLog.Printf("[http] [ts=%s] poll jobs decode error: %v", t, err)
 		return nil, err
 	}
-	log.Printf("[http] [ts=%s] poll jobs: found %d pending", t, len(result.Data))
+	wsLog.Printf("[http] [ts=%s] poll jobs: found %d pending", t, len(result.Data))
 	if len(result.Data) > 0 {
 		for _, job := range result.Data {
-			log.Printf("[http] [ts=%s]   job id=%d action=%s type=%s", t, job.ID, job.Action, job.Type)
+			wsLog.Printf("[http] [ts=%s]   job id=%d action=%s type=%s", t, job.ID, job.Action, job.Type)
 		}
 	}
 	return result.Data, nil
@@ -651,7 +652,7 @@ func (c *WSClient) PollJobs(ctx context.Context) ([]dtos.JobSummary, error) {
 // The backend marks the job as accepted and returns full details in one round trip.
 func (c *WSClient) ClaimJob(ctx context.Context, jobID uint) (*dtos.JobItem, error) {
 	t := ts()
-	log.Printf("[http] [ts=%s] claiming job %d", t, jobID)
+	wsLog.Printf("[http] [ts=%s] claiming job %d", t, jobID)
 	req, err := http.NewRequestWithContext(ctx, "POST",
 		fmt.Sprintf("%s/agents/jobs/%d/claim", c.cfg.APIURL, jobID), nil)
 	if err != nil {
@@ -661,17 +662,17 @@ func (c *WSClient) ClaimJob(ctx context.Context, jobID uint) (*dtos.JobItem, err
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		log.Printf("[http] [ts=%s] claim job %d error: %v", t, jobID, err)
+		wsLog.Printf("[http] [ts=%s] claim job %d error: %v", t, jobID, err)
 		return nil, fmt.Errorf("claim job %d: %w", jobID, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusConflict {
-		log.Printf("[http] [ts=%s] claim job %d: already claimed (409)", t, jobID)
+		wsLog.Printf("[http] [ts=%s] claim job %d: already claimed (409)", t, jobID)
 		return nil, fmt.Errorf("claim job %d: %w", jobID, jobengine.ErrJobAlreadyClaimed)
 	}
 	if resp.StatusCode != http.StatusOK {
-		log.Printf("[http] [ts=%s] claim job %d: HTTP %d", t, jobID, resp.StatusCode)
+		wsLog.Printf("[http] [ts=%s] claim job %d: HTTP %d", t, jobID, resp.StatusCode)
 		return nil, fmt.Errorf("claim job %d: HTTP %d", jobID, resp.StatusCode)
 	}
 
@@ -680,23 +681,23 @@ func (c *WSClient) ClaimJob(ctx context.Context, jobID uint) (*dtos.JobItem, err
 		Data    *dtos.JobItem `json:"data"`
 	}
 	if err := decodeLimitedJSON(resp, &apiResp); err != nil {
-		log.Printf("[http] [ts=%s] claim job %d decode error: %v", t, jobID, err)
+		wsLog.Printf("[http] [ts=%s] claim job %d decode error: %v", t, jobID, err)
 		return nil, fmt.Errorf("decode job %d: %w", jobID, err)
 	}
 
 	if !apiResp.Success || apiResp.Data == nil {
-		log.Printf("[http] [ts=%s] claim job %d: no data returned", t, jobID)
+		wsLog.Printf("[http] [ts=%s] claim job %d: no data returned", t, jobID)
 		return nil, fmt.Errorf("claim job %d: no data returned", jobID)
 	}
 
-	log.Printf("[http] [ts=%s] claimed job %d: action=%s", t, jobID, apiResp.Data.Action)
+	wsLog.Printf("[http] [ts=%s] claimed job %d: action=%s", t, jobID, apiResp.Data.Action)
 	return apiResp.Data, nil
 }
 
 // StreamLogs sends a batch of log lines for a job via POST /agents/jobs/:id/logs.
 func (c *WSClient) StreamLogs(ctx context.Context, jobID uint, lines []dtos.LogLine) error {
 	t := ts()
-	log.Printf("[http] [ts=%s] streaming %d log lines for job %d", t, len(lines), jobID)
+	wsLog.Printf("[http] [ts=%s] streaming %d log lines for job %d", t, len(lines), jobID)
 	body, _ := json.Marshal(dtos.StreamLogsRequest{Lines: lines})
 
 	req, _ := http.NewRequestWithContext(ctx, "POST",
@@ -707,23 +708,23 @@ func (c *WSClient) StreamLogs(ctx context.Context, jobID uint, lines []dtos.LogL
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		log.Printf("[http] [ts=%s] stream logs for job %d error: %v", t, jobID, err)
+		wsLog.Printf("[http] [ts=%s] stream logs for job %d error: %v", t, jobID, err)
 		return err
 	}
 	resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		log.Printf("[http] [ts=%s] stream logs for job %d: HTTP %d", t, jobID, resp.StatusCode)
+		wsLog.Printf("[http] [ts=%s] stream logs for job %d: HTTP %d", t, jobID, resp.StatusCode)
 		return fmt.Errorf("logs HTTP %d", resp.StatusCode)
 	}
-	log.Printf("[http] [ts=%s] streamed %d logs for job %d", t, len(lines), jobID)
+	wsLog.Printf("[http] [ts=%s] streamed %d logs for job %d", t, len(lines), jobID)
 	return nil
 }
 
 // CompleteJob marks a job as completed (success or failed) via POST /agents/jobs/:id/complete.
 func (c *WSClient) CompleteJob(ctx context.Context, jobID uint, status, errorMsg, step string, result any) error {
 	t := ts()
-	log.Printf(
+	wsLog.Printf(
 		"[http] [ts=%s] completing job %d: status=%s step=%s %s",
 		t,
 		jobID,
@@ -743,15 +744,15 @@ func (c *WSClient) CompleteJob(ctx context.Context, jobID uint, status, errorMsg
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		log.Printf("[http] [ts=%s] complete job %d error: %v", t, jobID, err)
+		wsLog.Printf("[http] [ts=%s] complete job %d error: %v", t, jobID, err)
 		return err
 	}
 	resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		log.Printf("[http] [ts=%s] complete job %d: HTTP %d", t, jobID, resp.StatusCode)
+		wsLog.Printf("[http] [ts=%s] complete job %d: HTTP %d", t, jobID, resp.StatusCode)
 		return fmt.Errorf("complete HTTP %d", resp.StatusCode)
 	}
-	log.Printf("[http] [ts=%s] completed job %d", t, jobID)
+	wsLog.Printf("[http] [ts=%s] completed job %d", t, jobID)
 	return nil
 }

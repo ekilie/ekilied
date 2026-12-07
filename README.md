@@ -154,6 +154,8 @@ ws_url: wss://engine.ekilie.cloud/api/v1/agents/ws
 poll_interval: 5
 heartbeat_interval: 30
 shutdown_timeout: 30
+log_level: info
+log_format: text
 auto_update: true
 update_check_interval: 86400
 ```
@@ -172,6 +174,7 @@ update_check_interval: 86400
 | `--db-path` | | SQLite database path (default `<data-dir>/agent.db`) |
 | `--data-dir` | | Data directory (default `/opt/ekilie/agent`) |
 | `--log-level` | | `debug`, `info`, `warn`, or `error` |
+| `--log-format` | | `text` for terminals or `json` for machine parsing |
 | `--poll-interval` | | Job poll interval in seconds |
 | `--heartbeat-interval` | | Heartbeat interval in seconds |
 | `--auto-update` | | Enable automatic self-update. Only overrides `auto_update` from the config file when explicitly passed |
@@ -184,7 +187,7 @@ update_check_interval: 86400
 
 ### Environment variables
 
-`EKILIED_API_URL`, `EKILIED_WS_URL`, `EKILIED_SERVER_ID`, `EKILIED_SESSION_TOKEN`, `EKILIED_REGISTRATION_TOKEN`, `EKILIED_DB_PATH`, `EKILIED_DATA_DIR`, `EKILIED_LOG_DIR`, `EKILIED_SOCKET_PATH`, `EKILIED_LOG_LEVEL`, `EKILIED_POLL_INTERVAL`, `EKILIED_HEARTBEAT_INTERVAL`, `EKILIED_SHUTDOWN_TIMEOUT`, `EKILIED_AUTO_UPDATE`, `EKILIED_UPDATE_INTERVAL`.
+`EKILIED_API_URL`, `EKILIED_WS_URL`, `EKILIED_SERVER_ID`, `EKILIED_SESSION_TOKEN`, `EKILIED_REGISTRATION_TOKEN`, `EKILIED_DB_PATH`, `EKILIED_DATA_DIR`, `EKILIED_LOG_DIR`, `EKILIED_SOCKET_PATH`, `EKILIED_LOG_LEVEL`, `EKILIED_LOG_FORMAT`, `EKILIED_POLL_INTERVAL`, `EKILIED_HEARTBEAT_INTERVAL`, `EKILIED_SHUTDOWN_TIMEOUT`, `EKILIED_AUTO_UPDATE`, `EKILIED_UPDATE_INTERVAL`.
 
 The daemon reads these from the process environment only. It does not load a `.env` file from its working directory, so a site checkout cannot override `EKILIED_API_URL` or `EKILIED_SESSION_TOKEN` if the daemon is restarted with that directory as its CWD. In production, set them through systemd with `Environment=` or `EnvironmentFile=/etc/ekilie/agent.env`, which keeps the source explicit and auditable.
 
@@ -198,6 +201,7 @@ The daemon reads these from the process environment only. It does not load a `.e
 | Log directory | `/var/log/ekilie` |
 | Socket path | `/var/run/ekilie/agent.sock` |
 | Log level | `info` |
+| Log format | `text` (`json` for machine parsing) |
 | Poll interval | 5 seconds, used whether or not the WebSocket is connected |
 | Heartbeat interval | 30 seconds |
 | Shutdown window | 30 seconds |
@@ -207,7 +211,8 @@ Notes:
 
 - The registration response can override `poll_interval` and `ws_url`. Precedence: server-provided value > environment > flags > config file > defaults. The effective poll interval is logged at startup.
 - Boolean flags are tri-state: `--auto-update` only overrides the config file when passed explicitly, so `auto_update: false` in `agent.yml` is honored. The effective value and its source are logged at startup.
-- `log_dir`, `socket_path`, and `log_level` are parsed and stored but not yet used by the daemon. Treat them as reserved.
+- `log_dir` and `socket_path` are parsed and stored but not yet used by the daemon. Treat them as reserved.
+- Logs go to stderr for journald. `log_level` filters debug/info/warn/error, and `log_format=json` emits one JSON object per line with a `component` field and event-specific fields. Token, password and secret attributes are redacted as a backstop.
 - When `--data-dir` is set, the database defaults to `<data-dir>/ekilied.db` unless `--db-path` is given.
 
 ## Quick start
