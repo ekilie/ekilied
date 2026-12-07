@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"log"
 	"os"
 	"time"
 
@@ -10,12 +9,15 @@ import (
 	"github.com/ekilie/ekilied/internals/dtos"
 	"github.com/ekilie/ekilied/internals/jobengine"
 	"github.com/ekilie/ekilied/internals/models"
+	"github.com/ekilie/ekilied/pkg/logging"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/load"
 	"github.com/shirou/gopsutil/v4/mem"
 )
+
+var heartbeatLog = logging.For("heartbeat")
 
 var startTime = time.Now()
 
@@ -96,9 +98,16 @@ func (e *Ekilied) sendHeartbeat(ctx context.Context) error {
 	if len(metrics.LoadAvg) > 0 {
 		loadVal = metrics.LoadAvg[0]
 	}
-	log.Printf("heartbeat: cpu=%.1f%% mem=%.1f%% disk=%.1f%% load=%.2f host=%s",
-		metrics.CPUPercent, metrics.MemoryPercent, metrics.DiskPercent,
-		loadVal, metrics.Hostname)
+	heartbeatLog.Info("heartbeat collected",
+		"event", "heartbeat",
+		"cpu_percent", metrics.CPUPercent,
+		"memory_percent", metrics.MemoryPercent,
+		"disk_percent", metrics.DiskPercent,
+		"load_1m", loadVal,
+		"hostname", metrics.Hostname,
+		"dns_ok", health.OK,
+		"dns_error", health.Error,
+	)
 
 	e.db.Model(&models.Identity{}).Where("1 = 1").Update("last_heartbeat", time.Now().Unix())
 

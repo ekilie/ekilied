@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"github.com/ekilie/ekilied/pkg/logging"
 	"net"
 	"net/url"
 	"os"
@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 )
+
+var log = logging.For("dns")
 
 const (
 	// confPath is the persistent systemd-resolved drop-in.
@@ -127,14 +129,14 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 	// A wedged systemd-resolved stub is common after a host or storage
 	// incident. Restart it and re-check before touching resolver config.
 	if !before.OK && shouldRestartResolved(before.Error) {
-		log.Printf("[dns] system resolver unhealthy (%s); restarting systemd-resolved", before.Error)
+		log.Warn("system resolver unhealthy; restarting systemd-resolved", "event", "dns_stub_unhealthy", "error", before.Error)
 		if out, err := runCommand(ctx, "systemctl", "restart", "systemd-resolved"); err != nil {
-			log.Printf("[dns] systemd-resolved restart failed: %v (%s)", err, strings.TrimSpace(out))
+			log.Error("systemd-resolved restart failed", "event", "dns_resolved_restart_failed", "error", err, "output", strings.TrimSpace(out))
 		}
 		_, _ = runCommand(ctx, "resolvectl", "flush-caches")
 		recheck := Check(ctx, hosts, defaultTimeout)
 		if recheck.OK {
-			log.Printf("[dns] resolution recovered after restarting systemd-resolved")
+			log.Info("resolution recovered after restarting systemd-resolved", "event", "dns_recovered", "path", "resolved_restart")
 			return Result{Health: recheck, Applied: true, Reason: "restarted systemd-resolved; resolution recovered"}, nil
 		}
 		before = recheck
@@ -146,7 +148,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 	}
 
 	allCandidates := repairCandidates(ctx)
-	log.Printf("[dns] repair candidates: %s", strings.Join(allCandidates, " "))
+	log.Info("dns repair candidates", "event", "dns_repair_candidates", "candidates", strings.Join(allCandidates, " "))
 	working := make([]string, 0, len(allCandidates))
 	latency := make(map[string]int64, len(allCandidates))
 	for _, resolver := range allCandidates {
@@ -154,7 +156,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 		took, err := probeResolver(probeCtx, resolver, probeHost)
 		cancel()
 		if err != nil {
-			log.Printf("[dns] resolver %s did not answer: %v", resolver, err)
+			log.Debug("resolver did not answer", "event", "dns_probe_failed", "resolver", resolver, "error", err)
 			continue
 		}
 		working = append(working, resolver)
@@ -166,7 +168,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 			Reason: "no configured or public resolver answered; current configuration preserved",
 		}, errors.New("no DNS resolver answered; keeping current configuration")
 	}
-	log.Printf("[dns] working resolvers: %s", strings.Join(working, " "))
+	log.Info("dns working resolvers", "event", "dns_working_resolvers", "resolvers", strings.Join(working, " "))
 
 	oldConfig, readErr := readFile(confPath)
 	oldExists := readErr == nil
@@ -192,7 +194,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 
 	applyErr = apply(ctx, iface, working)
 	if applyErr != nil {
-		log.Printf("[dns] resolved apply failed: %v", applyErr)
+		log.Warn("resolved apply failed", "event", "dns_apply_failed", "error", applyErr)
 		restoreApplied()
 	} else {
 		after := Check(ctx, hosts, defaultTimeout)
@@ -206,10 +208,10 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 			result.Reason = "using reachable resolver subset: " + strings.Join(working, " ")
 		}
 		if after.OK {
-			log.Printf("[dns] repaired with systemd-resolved; resolvers=%s latency=%dms", strings.Join(working, " "), after.LatencyMS)
+			log.Info("dns repaired via systemd-resolved", "event", "dns_repaired", "path", "resolved", "resolvers", strings.Join(working, " "), "latency_ms", after.LatencyMS)
 			return result, nil
 		}
-		log.Printf("[dns] resolved config did not restore resolution (%s); restoring and trying static resolv.conf", after.Error)
+		log.Warn("resolved config did not restore resolution; trying static resolv.conf", "event", "dns_resolved_verify_failed", "error", after.Error)
 		restoreApplied()
 	}
 
@@ -217,7 +219,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 	// Install a static resolv.conf so name resolution no longer depends on it.
 	snapshot, err := snapshotResolvConf()
 	if err != nil {
-		log.Printf("[dns] snapshot resolv.conf before static fallback: %v", err)
+		log.Error("snapshot resolv.conf before static fallback failed", "event", "dns_static_snapshot_failed", "error", err)
 		restored := Check(ctx, hosts, defaultTimeout)
 		return Result{
 			Health:  restored,
@@ -230,7 +232,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 		_, _ = runCommand(ctx, "systemctl", "enable", "--now", "systemd-resolved")
 	}
 	if err := applyStaticFallback(ctx, working); err != nil {
-		log.Printf("[dns] static resolv.conf fallback failed: %v", err)
+		log.Error("static resolv.conf fallback failed", "event", "dns_static_fallback_failed", "error", err)
 		restoreStatic()
 		restored := Check(ctx, hosts, defaultTimeout)
 		return Result{
@@ -241,7 +243,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 	}
 	after := Check(ctx, hosts, defaultTimeout)
 	if after.OK {
-		log.Printf("[dns] repaired with static resolv.conf; resolvers=%s latency=%dms", strings.Join(working, " "), after.LatencyMS)
+		log.Info("dns repaired via static resolv.conf", "event", "dns_repaired", "path", "static", "resolvers", strings.Join(working, " "), "latency_ms", after.LatencyMS)
 		return Result{
 			Health:            after,
 			Applied:           true,
@@ -250,7 +252,7 @@ func Repair(ctx context.Context, force bool, hosts []string) (Result, error) {
 			ResolverLatencyMS: latency,
 		}, nil
 	}
-	log.Printf("[dns] static resolv.conf did not restore resolution: %s", after.Error)
+	log.Warn("static resolv.conf did not restore resolution", "event", "dns_static_verify_failed", "error", after.Error)
 	restoreStatic()
 	restored := Check(ctx, hosts, defaultTimeout)
 	return Result{

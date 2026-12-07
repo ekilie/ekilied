@@ -28,6 +28,7 @@ type FlagOverrides struct {
 	DBPath            string
 	DataDir           string
 	LogLevel          string
+	LogFormat         string
 	PollInterval      int
 	HeartbeatInterval int
 	AutoUpdate        *bool
@@ -68,6 +69,9 @@ func WithFlags(overrides FlagOverrides) ConfigOption {
 		if overrides.LogLevel != "" {
 			cfg.LogLevel = overrides.LogLevel
 		}
+		if overrides.LogFormat != "" {
+			cfg.LogFormat = overrides.LogFormat
+		}
 		if overrides.PollInterval > 0 {
 			cfg.PollInterval = overrides.PollInterval
 		}
@@ -107,7 +111,8 @@ type Config struct {
 	SocketPath string `yaml:"socket_path"`
 
 	// Runtime
-	LogLevel string `yaml:"log_level"`
+	LogLevel  string `yaml:"log_level"`
+	LogFormat string `yaml:"log_format"`
 
 	// Shutdown is how long Stop waits for workers and in-flight jobs before
 	// returning. Keep systemd TimeoutStopSec above this window.
@@ -132,6 +137,7 @@ func Defaults() *Config {
 		LogDir:              "/var/log/ekilie",
 		SocketPath:          "/var/run/ekilie/agent.sock",
 		LogLevel:            "info",
+		LogFormat:           "text",
 		ShutdownTimeout:     30,
 		AutoUpdate:          true,
 		UpdateCheckInterval: 86400,
@@ -160,6 +166,9 @@ func (c *Config) SetDefaults() {
 	}
 	if c.LogLevel == "" {
 		c.LogLevel = d.LogLevel
+	}
+	if c.LogFormat == "" {
+		c.LogFormat = d.LogFormat
 	}
 	if c.ShutdownTimeout == 0 {
 		c.ShutdownTimeout = d.ShutdownTimeout
@@ -402,6 +411,7 @@ type yamlConfig struct {
 	LogDir          *string `yaml:"log_dir"`
 	SocketPath      *string `yaml:"socket_path"`
 	LogLevel        *string `yaml:"log_level"`
+	LogFormat       *string `yaml:"log_format"`
 	ShutdownTimeout *int    `yaml:"shutdown_timeout"`
 
 	AutoUpdate          *bool `yaml:"auto_update"`
@@ -488,6 +498,9 @@ func applyYAML(cfg *Config, yc yamlConfig) {
 	if yc.LogLevel != nil {
 		cfg.LogLevel = *yc.LogLevel
 	}
+	if yc.LogFormat != nil {
+		cfg.LogFormat = *yc.LogFormat
+	}
 	if yc.ShutdownTimeout != nil {
 		cfg.ShutdownTimeout = *yc.ShutdownTimeout
 	}
@@ -553,6 +566,9 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("EKILIED_LOG_LEVEL"); v != "" {
 		cfg.LogLevel = v
+	}
+	if v := os.Getenv("EKILIED_LOG_FORMAT"); v != "" {
+		cfg.LogFormat = v
 	}
 	if v := os.Getenv("EKILIED_SHUTDOWN_TIMEOUT"); v != "" {
 		if i, err := strconv.Atoi(v); err == nil && i > 0 {

@@ -3,7 +3,6 @@ package jobengine
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"strings"

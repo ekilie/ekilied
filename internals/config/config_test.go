@@ -469,3 +469,25 @@ func TestShutdownTimeoutConfig(t *testing.T) {
 		t.Fatalf("env shutdown_timeout = %d, want 60", cfg.ShutdownTimeout)
 	}
 }
+
+func TestLogFormatConfig(t *testing.T) {
+	path := writeFixture(t, "api_url: https://engine.example.com\nlog_format: json\n")
+	t.Setenv("EKILIED_LOG_FORMAT", "")
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.LogFormat != "json" {
+		t.Fatalf("log_format = %q, want json", cfg.LogFormat)
+	}
+
+	t.Setenv("EKILIED_LOG_FORMAT", "text")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load with env: %v", err)
+	}
+	if cfg.LogFormat != "text" {
+		t.Fatalf("env log_format = %q, want text", cfg.LogFormat)
+	}
+}

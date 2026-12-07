@@ -3,14 +3,16 @@ package daemon
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
+	"github.com/ekilie/ekilied/pkg/logging"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
+
+var dockerLog = logging.For("docker")
 
 // dockerService is the subset of DockerService used by the WS client.
 // Extracted as an interface so tests can substitute a fake without a Docker
@@ -87,7 +89,7 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		select {
 		case w.ch <- line:
 		default:
-			log.Println("docker log channel full, dropping line")
+			dockerLog.Println("docker log channel full, dropping line")
 		}
 	}
 	return len(p), nil

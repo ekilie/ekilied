@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"github.com/ekilie/ekilied/pkg/logging"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +21,8 @@ import (
 	"github.com/ekilie/ekilied/internals/dnsrepair"
 	"github.com/ekilie/ekilied/internals/dtos"
 )
+
+var log = logging.For("jobengine")
 
 // DefaultMaxConcurrentJobs limits how many jobs can run simultaneously.
 const DefaultMaxConcurrentJobs = 10
@@ -209,7 +211,7 @@ func (lb *LogBatcher) append(stream string, p []byte) (int, error) {
 	lb.mu.Unlock()
 	// Flush outside the lock: a slow HTTP round trip must not block writers.
 	if err := lb.client.StreamLogs(lb.ctx, lb.jobID, batch); err != nil {
-		log.Printf("log flush error: %v", err)
+		log.Warn("log flush failed", "event", "log_flush_failed", "error", err)
 	}
 	return len(p), nil
 }
@@ -247,7 +249,7 @@ func (lb *LogBatcher) flushNowWith(ctx context.Context) {
 	lb.mu.Unlock()
 
 	if err := lb.client.StreamLogs(ctx, lb.jobID, batch); err != nil {
-		log.Printf("log flush error: %v", err)
+		log.Warn("log flush failed", "event", "log_flush_failed", "error", err)
 	}
 }
 
@@ -356,14 +358,14 @@ func (e *JobEngine) HandleJobTrigger(ctx context.Context, jobID uint) {
 	// Mark as dispatched so the poll loop won't also pick it up.
 	// If already dispatched (race between WS and poll), skip entirely.
 	if !e.markDispatched(jobID) {
-		log.Printf("job %d already dispatched, skipping duplicate trigger", jobID)
+		log.Debug("job already dispatched; skipping duplicate trigger", "event", "job_duplicate", "job_id", jobID)
 		return
 	}
 
 	// Atomically claim the job (marks as accepted on backend) and get full details.
 	job, err := e.claimJob(ctx, jobID)
 	if err != nil {
-		log.Printf("handle job trigger %d: claim failed: %v", jobID, err)
+		log.Warn("job claim failed", "event", "job_claim_failed", "job_id", jobID, "error", err)
 		e.clearDispatched(jobID)
 		return
 	}
@@ -388,7 +390,7 @@ func (e *JobEngine) HandleJobTriggerFull(ctx context.Context, jobID uint, action
 // carried by the job_full WebSocket payload.
 func (e *JobEngine) HandleJobTriggerFullWithTimeout(ctx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int) {
 	if !e.markDispatched(jobID) {
-		log.Printf("job %d already dispatched, skipping duplicate trigger", jobID)
+		log.Debug("job already dispatched; skipping duplicate trigger", "event", "job_duplicate", "job_id", jobID)
 		return
 	}
 
@@ -396,9 +398,9 @@ func (e *JobEngine) HandleJobTriggerFullWithTimeout(ctx context.Context, jobID u
 	// transient failure is left for the poll loop to redeliver.
 	if _, err := e.claimJob(ctx, jobID); err != nil {
 		if errors.Is(err, ErrJobAlreadyClaimed) {
-			log.Printf("job %d already claimed by another worker, skipping", jobID)
+			log.Info("job already claimed by another worker", "event", "job_claim_conflict", "job_id", jobID)
 		} else {
-			log.Printf("claim failed for job %d: %v (not executing; poll will redeliver)", jobID, err)
+			log.Warn("job claim failed; poll will redeliver", "event", "job_claim_failed", "job_id", jobID, "error", err)
 		}
 		e.clearDispatched(jobID)
 		return
@@ -423,11 +425,12 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 	defer cancel()
 	notifyCtx := context.WithoutCancel(ctx)
 
-	log.Printf("executing job %d: action=%s timeout=%s", jobID, action, timeout)
+	startedAt := time.Now()
+	log.Info("job started", "event", "job_start", "job_id", jobID, "action", action, "timeout", timeout)
 
 	// Dedup: skip if this job is already being executed
 	if _, loaded := e.active.LoadOrStore(jobID, struct{}{}); loaded {
-		log.Printf("job %d already executing, skipping duplicate", jobID)
+		log.Debug("job already executing; skipping duplicate", "event", "job_duplicate", "job_id", jobID)
 		return
 	}
 	defer func() {
@@ -439,7 +442,7 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 	select {
 	case e.semaphore <- struct{}{}:
 	case <-jobCtx.Done():
-		log.Printf("job %d cancelled while waiting for semaphore", jobID)
+		log.Info("job cancelled while waiting for a slot", "event", "job_cancelled", "job_id", jobID)
 		return
 	}
 	defer func() {
@@ -476,7 +479,7 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 		writeLog("[error] %v", err)
 		lb.flushNow()
 		if cerr := e.client.CompleteJob(notifyCtx, jobID, "failed", err.Error(), action, nil); cerr != nil {
-			log.Printf("complete job %d failed: %v", jobID, cerr)
+			log.Warn("job completion report failed", "event", "job_complete_failed", "job_id", jobID, "error", cerr)
 		}
 		return
 	}
@@ -530,7 +533,7 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 			writeLog("[env] .env read successfully (%d bytes)", len(content))
 			lb.flushNow()
 			if err := e.client.CompleteJob(notifyCtx, jobID, "success", "", action, map[string]string{"content": content}); err != nil {
-				log.Printf("complete job %d failed: %v", jobID, err)
+				log.Warn("job completion report failed", "event", "job_complete_failed", "job_id", jobID, "error", err)
 			}
 			return
 		}
@@ -555,7 +558,7 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 			writeLog("[nginx] config read successfully")
 			lb.flushNow()
 			if err := e.client.CompleteJob(notifyCtx, jobID, "success", "", action, map[string]string{"config": config}); err != nil {
-				log.Printf("complete job %d failed: %v", jobID, err)
+				log.Warn("job completion report failed", "event", "job_complete_failed", "job_id", jobID, "error", err)
 			}
 			return
 		}
@@ -571,7 +574,7 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 		writeLog("[ssl] certificate issued and installed for %s", domain)
 		lb.flushNow()
 		if err := e.client.CompleteJob(notifyCtx, jobID, "success", "", action, sslResult); err != nil {
-			log.Printf("complete job %d failed: %v", jobID, err)
+			log.Warn("job completion report failed", "event", "job_complete_failed", "job_id", jobID, "error", err)
 		}
 		return
 
@@ -699,6 +702,7 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 
 	if jobCtx.Err() == context.DeadlineExceeded {
 		writeLog("[timeout] job exceeded %s, process group killed", timeout)
+		log.Warn("job timed out", "event", "job_timeout", "job_id", jobID, "action", action, "timeout", timeout)
 		execErr = fmt.Errorf("timeout after %s", timeout)
 	}
 
@@ -709,14 +713,21 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 		// Backstop: run() already bounds its own error tail, but any other
 		// error must not ship megabytes to the control plane either.
 		errMsg = truncateError(execErr.Error(), maxJobErrorBytes)
-		log.Printf("job %d failed: %s", jobID, errMsg)
+		log.Warn("job failed", "event", "job_failed", "job_id", jobID, "action", action, "error", errMsg)
 	}
 
 	writeLog("[complete] %s", status)
+	log.Info("job completed",
+		"event", "job_complete",
+		"job_id", jobID,
+		"action", action,
+		"status", status,
+		"duration_ms", time.Since(startedAt).Milliseconds(),
+	)
 	lb.flushNow()
 
 	if err := e.client.CompleteJob(notifyCtx, jobID, status, errMsg, action, jobResult); err != nil {
-		log.Printf("complete job %d failed: %v", jobID, err)
+		log.Warn("job completion report failed", "event", "job_complete_failed", "job_id", jobID, "error", err)
 	}
 }
 
@@ -726,11 +737,11 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 // already recovering, so any second failure is logged and swallowed.
 func (e *JobEngine) reportJobPanic(ctx context.Context, jobID uint, action string, lb *LogBatcher, r any) {
 	errMsg := truncateError(fmt.Sprintf("panic: %v", r), maxJobErrorBytes)
-	log.Printf("job %d panicked: %s\n%s", jobID, errMsg, debug.Stack())
+	log.Error("job panicked", "event", "job_panic", "job_id", jobID, "action", action, "error", errMsg, "stack", string(debug.Stack()))
 
 	defer func() {
 		if r2 := recover(); r2 != nil {
-			log.Printf("reporting panic for job %d failed: %v", jobID, r2)
+			log.Error("panic reporting failed", "event", "job_panic_report_failed", "job_id", jobID, "error", r2)
 		}
 	}()
 
@@ -739,7 +750,7 @@ func (e *JobEngine) reportJobPanic(ctx context.Context, jobID uint, action strin
 		lb.flushNow()
 	}
 	if err := e.client.CompleteJob(ctx, jobID, "failed", errMsg, action, nil); err != nil {
-		log.Printf("complete panicked job %d failed: %v", jobID, err)
+		log.Warn("panicked job completion report failed", "event", "job_complete_failed", "job_id", jobID, "error", err)
 	}
 }
 

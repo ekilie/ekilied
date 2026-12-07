@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"github.com/ekilie/ekilied/pkg/logging"
 	"os"
 	"os/exec"
 	"sync"
@@ -18,6 +18,8 @@ import (
 	"github.com/ekilie/ekilied/internals/releasesign"
 	"gorm.io/gorm"
 )
+
+var log = logging.For("daemon")
 
 const dnsCheckInterval = 5 * time.Minute
 
@@ -117,12 +119,12 @@ func (e *Ekilied) RegisterAndSave() error {
 	if err := saveIdentity(e.db, ident); err != nil {
 		return fmt.Errorf("persist identity: %w", err)
 	}
-	log.Printf("identity persisted: agent_id=%s", daemonID)
+	log.Info("identity persisted", "event", "identity_persisted", "agent_id", daemonID)
 	return nil
 }
 
 func (e *Ekilied) Start() error {
-	log.Println("ekilied starting...")
+	log.Info("daemon starting", "event", "daemon_start")
 
 	if e.cfg.NeedsRegistration() {
 		if err := e.RegisterAndSave(); err != nil {
@@ -136,7 +138,7 @@ func (e *Ekilied) Start() error {
 	// catch-all, nginx answers unknown Host headers with the first loaded site,
 	// which would leak one tenant's content on another tenant's domain.
 	if err := jobengine.EnsureDefaultServer(e.ctx, os.Stderr); err != nil {
-		log.Printf("[default] catch-all vhost not installed: %v", err)
+		log.Warn("catch-all vhost not installed", "event", "default_vhost_failed", "error", err)
 	}
 
 	// Make sure pm2 restores sites at boot. The process list itself is saved
@@ -147,9 +149,9 @@ func (e *Ekilied) Start() error {
 	if err == nil {
 		e.docker = dockerSvc
 		e.ws.SetDockerService(dockerSvc)
-		log.Println("docker monitoring enabled")
+		log.Info("docker monitoring enabled", "event", "docker_monitoring_enabled")
 	} else {
-		log.Println("docker monitoring disabled:", err)
+		log.Info("docker monitoring disabled", "event", "docker_monitoring_disabled", "error", err)
 	}
 
 	e.wg.Go(func() { ; e.heartbeatLoop() })
@@ -161,15 +163,15 @@ func (e *Ekilied) Start() error {
 
 	if e.cfg.AutoUpdate {
 		if _, err := releasesign.PublicKeys(); err != nil {
-			log.Printf("[update] auto-update disabled: %v", err)
+			log.Warn("auto-update disabled", "event", "auto_update_disabled", "error", err)
 		} else {
 			e.wg.Go(func() { ; e.updateCheckLoop() })
 		}
 	} else {
-		log.Println("auto-update disabled")
+		log.Info("auto-update disabled", "event", "auto_update_disabled")
 	}
 
-	log.Println("ekilied running")
+	log.Info("daemon running", "event", "daemon_running")
 	return nil
 }
 
@@ -190,7 +192,7 @@ func (e *Ekilied) updateCheckLoop() {
 	defer ticker.Stop()
 
 	repo := "ekilie/ekilied"
-	log.Printf("[update] checking for updates every %ds", e.cfg.UpdateCheckInterval)
+	log.Info("update check scheduled", "event", "update_check_scheduled", "interval_s", e.cfg.UpdateCheckInterval)
 
 	for {
 		if e.checkAndUpdate(repo) {
@@ -209,25 +211,25 @@ func (e *Ekilied) updateCheckLoop() {
 func (e *Ekilied) checkAndUpdate(repo string) bool {
 	release, available, err := checkForUpdateFunc(repo, config.Version)
 	if err != nil {
-		log.Printf("[update] check failed: %v", err)
+		log.Warn("update check failed", "event", "update_check_failed", "error", err)
 		return false
 	}
 	if !available {
-		log.Printf("[update] already up to date (%s)", config.Version)
+		log.Info("already up to date", "event", "update_check", "version", config.Version)
 		return false
 	}
-	log.Printf("[update] new version available: %s", release.TagName)
+	log.Info("new version available", "event", "update_available", "version", release.TagName)
 	if err := selfUpdateFunc(repo, release); err != nil {
 		if errors.Is(err, jobengine.ErrUpdateInProgress) {
-			log.Printf("[update] another update is already in progress, skipping")
+			log.Info("update already in progress", "event", "update_in_progress")
 			return false
 		}
-		log.Printf("[update] failed: %v", err)
+		log.Error("update failed", "event", "update_failed", "error", err)
 		return false
 	}
-	log.Printf("[update] updated, restarting...")
+	log.Info("update applied; restarting", "event", "update_applied", "version", release.TagName)
 	if err := restartDaemonFunc(e.ctx); err != nil {
-		log.Printf("[update] restart failed: %v (old binary still running, will retry on next check)", err)
+		log.Warn("update restart failed; will retry", "event", "update_restart_failed", "error", err)
 		return false
 	}
 	return true
@@ -254,7 +256,7 @@ func (e *Ekilied) StopWithTimeout(timeout time.Duration) {
 	if timeout <= 0 {
 		timeout = defaultShutdownTimeout
 	}
-	log.Printf("stopping ekilied (graceful window %s)...", timeout)
+	log.Info("daemon stopping", "event", "shutdown_start", "graceful_window", timeout)
 
 	if e.cancel != nil {
 		e.cancel()
@@ -264,7 +266,7 @@ func (e *Ekilied) StopWithTimeout(timeout time.Duration) {
 	}
 
 	if ids := e.activeJobIDs(); len(ids) > 0 {
-		log.Printf("[stop] waiting for %d in-flight job(s): %v", len(ids), ids)
+		log.Info("waiting for in-flight jobs", "event", "shutdown_wait", "job_ids", ids)
 	}
 
 	done := make(chan struct{})
@@ -275,21 +277,21 @@ func (e *Ekilied) StopWithTimeout(timeout time.Duration) {
 
 	select {
 	case <-done:
-		log.Println("[stop] all workers stopped")
+		log.Info("all workers stopped", "event", "shutdown_workers_done")
 	case <-time.After(timeout):
 		if ids := e.activeJobIDs(); len(ids) > 0 {
-			log.Printf("[stop] graceful window expired; %d job(s) still running: %v", len(ids), ids)
+			log.Warn("graceful shutdown window expired", "event", "shutdown_timeout", "job_ids", ids)
 		} else {
-			log.Println("[stop] graceful window expired with no tracked jobs")
+			log.Warn("graceful shutdown window expired", "event", "shutdown_timeout")
 		}
 	}
 
 	if e.db != nil {
 		if err := e.db.Model(&models.Identity{}).Where("1 = 1").Update("connected", false).Error; err != nil {
-			log.Printf("[stop] presence update failed: %v", err)
+			log.Warn("presence update failed", "event", "shutdown_presence_failed", "error", err)
 		}
 	}
-	log.Println("ekilied stopped")
+	log.Info("daemon stopped", "event", "daemon_stopped")
 }
 
 // activeJobIDs returns sorted job IDs, or nil when the engine is absent.
@@ -309,7 +311,7 @@ func (e *Ekilied) heartbeatLoop() {
 			return
 		case <-ticker.C:
 			if err := e.sendHeartbeat(e.ctx); err != nil {
-				log.Printf("heartbeat failed: %v", err)
+				log.Warn("heartbeat failed", "event", "heartbeat_failed", "error", err)
 			}
 		}
 	}
@@ -325,7 +327,7 @@ func (e *Ekilied) dnsLoop() {
 		defer cancel()
 		result, err := dnsrepair.Repair(ctx, false, hosts)
 		if err != nil {
-			log.Printf("[dns] background repair failed: %v", err)
+			log.Warn("background DNS repair failed", "event", "dns_repair_failed", "error", err)
 		}
 		e.setDNSHealth(result.Health)
 	}
@@ -380,17 +382,17 @@ func (e *Ekilied) httpPollLoop() {
 		}
 		for _, job := range jobs {
 			if e.engine.IsDispatched(job.ID) {
-				log.Printf("polled job %d already dispatched via WS, skipping", job.ID)
+				log.Debug("polled job already dispatched via WS", "event", "job_poll_duplicate", "job_id", job.ID)
 				continue
 			}
-			log.Printf("polled job: id=%d action=%s", job.ID, job.Action)
+			log.Debug("polled job", "event", "job_poll", "job_id", job.ID, "action", job.Action)
 			go e.engine.HandleJobTrigger(e.ctx, job.ID)
 		}
 	}
 }
 
 func (e *Ekilied) detectCapabilities() {
-	log.Println("detecting capabilities...")
+	log.Debug("detecting capabilities", "event", "capabilities_detect")
 	caps := []models.Capability{
 		{Name: "nginx", Available: commandExists("nginx", "-v")},
 		{Name: "node", Available: commandExists("node", "--version")},
@@ -409,9 +411,9 @@ func (e *Ekilied) detectCapabilities() {
 		e.db.Where("name = ?", cap.Name).Delete(&models.Capability{})
 		e.db.Create(&cap)
 		if cap.Available {
-			log.Printf("  ✓ %s", cap.Name)
+			log.Debug("capability available", "event", "capability", "name", cap.Name, "available", true)
 		} else {
-			log.Printf("  ✗ %s", cap.Name)
+			log.Debug("capability unavailable", "event", "capability", "name", cap.Name, "available", false)
 		}
 	}
 }
