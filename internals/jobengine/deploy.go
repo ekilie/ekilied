@@ -79,8 +79,18 @@ func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSH
 		ref = "HEAD"
 	}
 
-	// Fresh clone.
-	if _, err := os.Stat(repoDir + "/.git"); os.IsNotExist(err) {
+	// Fresh clone. A site can already contain untracked files such as .env
+	// when the env tab is saved before the first deploy. git clone refuses a
+	// non-empty destination, so initialise and fetch in that case.
+	if _, err := os.Stat(filepath.Join(repoDir, ".git")); os.IsNotExist(err) {
+		empty, emptyErr := dirIsEmpty(repoDir)
+		if emptyErr != nil {
+			return emptyErr
+		}
+		if !empty {
+			return initRepoInExistingDir(ctx, repoDir, auth.URL, cleanURL, ref, commitSHA, env, out)
+		}
+
 		args := []string{"clone", "--depth=1"}
 		if ref != "HEAD" {
 			args = append(args, "-b", ref)
@@ -134,6 +144,53 @@ func cloneRepo(ctx context.Context, repoDir, repoURL, branch, gitToken, commitSH
 		return err
 	}
 	return runGit(ctx, repoDir, []string{"checkout", "-f", "-q", "FETCH_HEAD"}, env, out)
+}
+
+// dirIsEmpty reports whether path is missing or has no entries.
+func dirIsEmpty(path string) (bool, error) {
+	entries, err := os.ReadDir(path)
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read repo directory: %w", err)
+	}
+	return len(entries) == 0, nil
+}
+
+// initRepoInExistingDir prepares a checkout in a directory that already has
+// untracked files, such as a .env created before the first deploy. The
+// checkout overwrites tracked files but leaves untracked files in place.
+func initRepoInExistingDir(ctx context.Context, repoDir, fetchURL, cleanURL, ref, commitSHA string, env []string, out io.Writer) error {
+	if err := runGit(ctx, "", []string{"init", "-q", repoDir}, env, out); err != nil {
+		return fmt.Errorf("git init: %w", err)
+	}
+
+	switch {
+	case commitSHA != "":
+		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", fetchURL, commitSHA}, env, out); err != nil {
+			return err
+		}
+		if err := runGit(ctx, repoDir, []string{"checkout", "-f", "-q", commitSHA}, env, out); err != nil {
+			return err
+		}
+	case ref == "HEAD":
+		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", fetchURL}, env, out); err != nil {
+			return err
+		}
+		if err := runGit(ctx, repoDir, []string{"checkout", "-f", "-q", "FETCH_HEAD"}, env, out); err != nil {
+			return err
+		}
+	default:
+		if err := runGit(ctx, repoDir, []string{"fetch", "--depth=1", fetchURL, ref}, env, out); err != nil {
+			return err
+		}
+		if err := runGit(ctx, repoDir, []string{"checkout", "-f", "-q", "FETCH_HEAD"}, env, out); err != nil {
+			return err
+		}
+	}
+
+	return runGit(ctx, repoDir, []string{"remote", "add", "origin", cleanURL}, env, out)
 }
 
 // runGit executes git with the supplied environment and a redacting writer.
