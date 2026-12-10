@@ -45,19 +45,30 @@ var ErrJobAlreadyClaimed = errors.New("job already claimed")
 // poll loop to redeliver.
 var claimTimeout = 10 * time.Second
 
-// defaultJobTimeout is the hard ceiling for a job when the control plane does
-// not send a smaller value. It is a variable so tests can shorten it.
+// defaultJobTimeout is the hard ceiling for a normal job when the control
+// plane does not send a smaller value. Deploys get a larger budget because a
+// first Docker image build can legitimately take much longer. Variables so
+// tests can shorten them.
 var defaultJobTimeout = 30 * time.Minute
+var defaultDeployTimeout = 90 * time.Minute
+var maxDeployTimeout = 180 * time.Minute
 
-// effectiveJobTimeout applies the per-job timeout with the global ceiling. A
-// missing or non-positive value uses the ceiling.
-func effectiveJobTimeout(seconds int) time.Duration {
+// effectiveJobTimeout applies the per-job timeout with the action ceiling. A
+// missing or non-positive value uses the action default. Deploys can be
+// customized up to maxDeployTimeout.
+func effectiveJobTimeout(action string, seconds int) time.Duration {
+	defaultTimeout := defaultJobTimeout
+	maxTimeout := defaultJobTimeout
+	if action == "deploy" {
+		defaultTimeout = defaultDeployTimeout
+		maxTimeout = maxDeployTimeout
+	}
 	if seconds <= 0 {
-		return defaultJobTimeout
+		return defaultTimeout
 	}
 	timeout := time.Duration(seconds) * time.Second
-	if timeout > defaultJobTimeout {
-		return defaultJobTimeout
+	if timeout > maxTimeout {
+		return maxTimeout
 	}
 	return timeout
 }
@@ -415,12 +426,13 @@ func (e *JobEngine) Execute(ctx context.Context, jobID uint, action string, para
 	e.ExecuteWithTimeout(ctx, jobID, action, params, 0)
 }
 
-// ExecuteWithTimeout runs a job action with a bounded context. The control
-// plane timeout is capped by defaultJobTimeout; a missing value uses the cap.
+// ExecuteWithTimeout runs a job action with a bounded context. Deploys are
+// capped at deployJobTimeout; every other action is capped at
+// defaultJobTimeout. A missing value uses the action ceiling.
 // Completion reporting uses a context detached from the job deadline so a
 // timed-out job can still report why it failed.
 func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action string, params map[string]any, timeoutSeconds int) {
-	timeout := effectiveJobTimeout(timeoutSeconds)
+	timeout := effectiveJobTimeout(action, timeoutSeconds)
 	jobCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	notifyCtx := context.WithoutCancel(ctx)
@@ -702,6 +714,9 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 
 	if jobCtx.Err() == context.DeadlineExceeded {
 		writeLog("[timeout] job exceeded %s, process group killed", timeout)
+		if action == "deploy" {
+			writeLog("[timeout] deploy exceeded %s; use the registry image deploy template for long Docker builds", timeout)
+		}
 		log.Warn("job timed out", "event", "job_timeout", "job_id", jobID, "action", action, "timeout", timeout)
 		execErr = fmt.Errorf("timeout after %s", timeout)
 	}
@@ -787,7 +802,7 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 
 	// Clone or pull repository first so repo/ directory exists
 	if repoURL != "" {
-		logf("[deploy] cloning %s [%s]...", repoURL, orDefaultStr(branch, "main"))
+		logf("[deploy] phase=clone %s [%s]", repoURL, orDefaultStr(branch, "main"))
 		if err := cloneRepo(ctx, repoDir, repoURL, branch, gitToken, commitSHA, lb); err != nil {
 			return fmt.Errorf("git: %w", err)
 		}
@@ -809,18 +824,20 @@ func (e *JobEngine) runDeployScript(ctx context.Context, siteName string, params
 	}
 
 	// Write .env from control plane params
+	logf("[deploy] phase=env")
 	if err := writeEnvFile(siteName, params); err != nil {
 		return fmt.Errorf("write env: %w", err)
 	}
 
 	// Write deploy script to file. It can embed tokens, so it is 0700.
+	logf("[deploy] phase=prepare-script")
 	scriptPath := filepath.Join(dir, ".ekilie-deploy")
 	if err := writeExecutableFile(scriptPath, []byte(deployScript)); err != nil {
 		return fmt.Errorf("write deploy script: %w", err)
 	}
 
 	// Run the deploy script from repo root
-	logf("[deploy] running deploy script...")
+	logf("[deploy] phase=run-script")
 	workDir := repoDir
 	if _, err := os.Stat(workDir); os.IsNotExist(err) {
 		workDir = dir

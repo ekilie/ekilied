@@ -10,22 +10,29 @@ import (
 )
 
 func TestEffectiveJobTimeout(t *testing.T) {
-	oldCap := defaultJobTimeout
+	oldCap, oldDeploy, oldMax := defaultJobTimeout, defaultDeployTimeout, maxDeployTimeout
 	defaultJobTimeout = 30 * time.Minute
-	t.Cleanup(func() { defaultJobTimeout = oldCap })
+	defaultDeployTimeout = 90 * time.Minute
+	maxDeployTimeout = 180 * time.Minute
+	t.Cleanup(func() { defaultJobTimeout, defaultDeployTimeout, maxDeployTimeout = oldCap, oldDeploy, oldMax })
 
 	cases := []struct {
+		action  string
 		seconds int
 		want    time.Duration
 	}{
-		{seconds: 0, want: 30 * time.Minute},
-		{seconds: -5, want: 30 * time.Minute},
-		{seconds: 60, want: time.Minute},
-		{seconds: 7200, want: 30 * time.Minute},
+		{action: "command", seconds: 0, want: 30 * time.Minute},
+		{action: "command", seconds: -5, want: 30 * time.Minute},
+		{action: "command", seconds: 60, want: time.Minute},
+		{action: "command", seconds: 7200, want: 30 * time.Minute},
+		{action: "deploy", seconds: 0, want: 90 * time.Minute},
+		{action: "deploy", seconds: 3600, want: time.Hour},
+		{action: "deploy", seconds: 7200, want: 2 * time.Hour},
+		{action: "deploy", seconds: 14400, want: 3 * time.Hour},
 	}
 	for _, tc := range cases {
-		if got := effectiveJobTimeout(tc.seconds); got != tc.want {
-			t.Errorf("effectiveJobTimeout(%d) = %s, want %s", tc.seconds, got, tc.want)
+		if got := effectiveJobTimeout(tc.action, tc.seconds); got != tc.want {
+			t.Errorf("effectiveJobTimeout(%s, %d) = %s, want %s", tc.action, tc.seconds, got, tc.want)
 		}
 	}
 }

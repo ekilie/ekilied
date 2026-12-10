@@ -87,7 +87,7 @@ The daemon currently runs as root and all site files are root-owned. Any future 
 
 ## Job execution limits
 
-Every job runs under a bounded context. The control plane `timeout` is honored when present and capped at 30 minutes; a missing value uses the 30 minute cap. The limit is logged as `[timeout] job limit ...`, and a job that exceeds it fails with `timeout after ...`. Commands run in their own process group, so a timeout kills shell-spawned grandchildren instead of leaving them behind.
+Every job runs under a bounded context. The control plane `timeout` is honored when present. Normal jobs are capped at 30 minutes. Deploy jobs default to 90 minutes and can be customized per deployment up to 180 minutes. A missing value uses the action default. The limit is logged as `[timeout] job limit ...`, and a job that exceeds it fails with `timeout after ...`. Commands run in their own process group, so a timeout kills shell-spawned grandchildren instead of leaving them behind.
 
 Shutdown has its own graceful window (`shutdown_timeout`, default 30 seconds). On SIGTERM or SIGINT the daemon cancels workers and waiting jobs, logs the in-flight job IDs, and returns after the window even if one of them ignores cancellation. The disconnected presence state is written before exit. Set systemd `TimeoutStopSec` above `shutdown_timeout` plus a margin (for example `TimeoutStopSec=45` for the default 30 second window) so systemd does not SIGKILL first.
 
