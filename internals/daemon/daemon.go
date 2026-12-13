@@ -33,6 +33,12 @@ type Ekilied struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// capsOnce and capsCache make the capability scan single-flight per boot:
+	// registration and startup persistence share one result (see
+	// capabilities.go).
+	capsOnce  sync.Once
+	capsCache []dtos.Capability
+
 	dnsMu     sync.RWMutex
 	dnsHealth dnsrepair.Health
 }
