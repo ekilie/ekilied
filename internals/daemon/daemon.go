@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/ekilie/ekilied/pkg/logging"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 
@@ -32,6 +31,12 @@ type Ekilied struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// capsOnce and capsCache make the capability scan single-flight per boot:
+	// registration and startup persistence share one result (see
+	// capabilities.go).
+	capsOnce  sync.Once
+	capsCache []dtos.Capability
 
 	dnsMu     sync.RWMutex
 	dnsHealth dnsrepair.Health
@@ -62,23 +67,7 @@ func (e *Ekilied) Config() *config.Config {
 }
 
 func (e *Ekilied) Register() (sessionToken, daemonID string, err error) {
-	return e.ws.Register(e.ctx, e.capabilityDTOs())
-}
-
-func (e *Ekilied) capabilityDTOs() []dtos.Capability {
-	return []dtos.Capability{
-		{Name: "nginx", Available: commandExists("nginx", "-v")},
-		{Name: "node", Available: commandExists("node", "--version")},
-		{Name: "npm", Available: commandExists("npm", "--version")},
-		{Name: "docker", Available: commandExists("docker", "--version")},
-		{Name: "certbot", Available: commandExists("certbot", "--version")},
-		{Name: "git", Available: commandExists("git", "--version")},
-		{Name: "systemd", Available: commandExists("systemctl", "--version")},
-		{Name: "php", Available: commandExists("php", "--version")},
-		{Name: "composer", Available: commandExists("composer", "--version")},
-		{Name: "ssh_key_sync", Available: true},
-		{Name: "system_dns_repair", Available: true},
-	}
+	return e.ws.Register(e.ctx, e.capabilities())
 }
 
 // saveIdentity atomically replaces the stored identity with ident. The
@@ -99,7 +88,7 @@ func saveIdentity(db *gorm.DB, ident *models.Identity) error {
 // RegisterAndSave performs the one-time registration handshake and persists
 // the resulting identity. It is safe to call before Start.
 func (e *Ekilied) RegisterAndSave() error {
-	sessionToken, daemonID, err := e.ws.Register(e.ctx, e.capabilityDTOs())
+	sessionToken, daemonID, err := e.ws.Register(e.ctx, e.capabilities())
 	if err != nil {
 		return fmt.Errorf("registration failed: %w", err)
 	}
@@ -132,7 +121,9 @@ func (e *Ekilied) Start() error {
 		}
 	}
 
-	e.detectCapabilities()
+	// Persist the same single scan registration reported (or, on an
+	// already-registered boot, the one scan this boot performs).
+	e.persistCapabilities(e.capabilities())
 
 	// Serve a branded page for hosts that no site claims. Without an explicit
 	// catch-all, nginx answers unknown Host headers with the first loaded site,
@@ -389,36 +380,4 @@ func (e *Ekilied) httpPollLoop() {
 			go e.engine.HandleJobTrigger(e.ctx, job.ID)
 		}
 	}
-}
-
-func (e *Ekilied) detectCapabilities() {
-	log.Debug("detecting capabilities", "event", "capabilities_detect")
-	caps := []models.Capability{
-		{Name: "nginx", Available: commandExists("nginx", "-v")},
-		{Name: "node", Available: commandExists("node", "--version")},
-		{Name: "npm", Available: commandExists("npm", "--version")},
-		{Name: "docker", Available: commandExists("docker", "--version")},
-		{Name: "certbot", Available: commandExists("certbot", "--version")},
-		{Name: "git", Available: commandExists("git", "--version")},
-		{Name: "systemd", Available: commandExists("systemctl", "--version")},
-		{Name: "php", Available: commandExists("php", "--version")},
-		{Name: "composer", Available: commandExists("composer", "--version")},
-		{Name: "ssh_key_sync", Available: true},
-		{Name: "system_dns_repair", Available: true},
-	}
-
-	for _, cap := range caps {
-		e.db.Where("name = ?", cap.Name).Delete(&models.Capability{})
-		e.db.Create(&cap)
-		if cap.Available {
-			log.Debug("capability available", "event", "capability", "name", cap.Name, "available", true)
-		} else {
-			log.Debug("capability unavailable", "event", "capability", "name", cap.Name, "available", false)
-		}
-	}
-}
-
-func commandExists(name string, args ...string) bool {
-	cmd := exec.Command(name, args...)
-	return cmd.Run() == nil
 }
