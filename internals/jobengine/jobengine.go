@@ -708,6 +708,47 @@ func (e *JobEngine) ExecuteWithTimeout(ctx context.Context, jobID uint, action s
 		}
 		return
 
+	case "sshnitch_configure":
+		writeLog("[sshnitch] applying configuration...")
+		result, ssErr := configureSSHNitch(jobCtx, params, lb)
+		if ssErr != nil {
+			execErr = ssErr
+			break
+		}
+		writeLog("[sshnitch] configured (version %s, hooks: pam=%t sshrc=%t)",
+			result.Status.Version, result.Status.Hooks.PAM, result.Status.Hooks.SSHRC)
+		jobResult = result
+
+	case "sshnitch_test":
+		writeLog("[sshnitch] sending test notification...")
+		result, ssErr := testSSHNitch(jobCtx, lb)
+		if ssErr != nil {
+			execErr = ssErr
+			break
+		}
+		writeLog("[sshnitch] test notification sent to %s", result.Status.EndpointMasked)
+		jobResult = result
+
+	case "sshnitch_update":
+		writeLog("[sshnitch] updating binary...")
+		result, ssErr := updateSSHNitchBinary(jobCtx, lb)
+		if ssErr != nil {
+			execErr = ssErr
+			break
+		}
+		if result.Changed {
+			writeLog("[sshnitch] updated %s -> %s", result.PreviousVersion, result.Version)
+		} else {
+			writeLog("[sshnitch] already up to date (%s)", result.Version)
+		}
+		jobResult = result
+
+	case "sshnitch_status":
+		writeLog("[sshnitch] reading status...")
+		status := ReadSSHNitchStatus(jobCtx)
+		writeLog("[sshnitch] installed=%t configured=%t version=%s", status.Installed, status.Configured, status.Version)
+		jobResult = SSHNitchActionResult{Status: status}
+
 	default:
 		execErr = fmt.Errorf("unknown action: %s", action)
 	}

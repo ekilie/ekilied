@@ -38,11 +38,11 @@ func stubLookPath(t *testing.T, present map[string]bool) *atomic.Int32 {
 }
 
 func TestScanCapabilitiesReportsLookPathPresenceInOrder(t *testing.T) {
-	stubLookPath(t, map[string]bool{"nginx": true, "git": true, "systemctl": true})
+	stubLookPath(t, map[string]bool{"nginx": true, "git": true, "systemctl": true, "sshnitch": true})
 
 	caps := scanCapabilities()
 
-	wantNames := []string{"nginx", "node", "npm", "docker", "certbot", "git", "systemd", "php", "composer", "ssh_key_sync", "system_dns_repair"}
+	wantNames := []string{"nginx", "node", "npm", "docker", "certbot", "git", "systemd", "php", "composer", "sshnitch", "ssh_key_sync", "system_dns_repair"}
 	if len(caps) != len(wantNames) {
 		t.Fatalf("capabilities = %d, want %d: %+v", len(caps), len(wantNames), caps)
 	}
@@ -59,7 +59,7 @@ func TestScanCapabilitiesReportsLookPathPresenceInOrder(t *testing.T) {
 	for _, c := range caps {
 		available[c.Name] = c.Available
 	}
-	for _, name := range []string{"nginx", "git", "systemd", "ssh_key_sync", "system_dns_repair"} {
+	for _, name := range []string{"nginx", "git", "systemd", "sshnitch", "ssh_key_sync", "system_dns_repair"} {
 		if !available[name] {
 			t.Errorf("capability %q available = false, want true", name)
 		}

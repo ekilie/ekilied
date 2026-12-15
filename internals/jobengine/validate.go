@@ -113,6 +113,10 @@ func validateActionParams(action string, params map[string]any) error {
 		if _, err := normalizeSSHPublicKey(publicKey); err != nil {
 			return err
 		}
+	case "sshnitch_configure":
+		if _, err := parseSSHNitchConfigParams(params); err != nil {
+			return err
+		}
 	case "system_dns_repair":
 		if value, ok := params["force"]; ok {
 			if _, ok := value.(bool); !ok {
