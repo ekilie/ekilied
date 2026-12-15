@@ -25,6 +25,7 @@ var capabilityProbes = []struct {
 	{name: "systemd", binary: "systemctl"},
 	{name: "php", binary: "php"},
 	{name: "composer", binary: "composer"},
+	{name: "sshnitch", binary: "sshnitch"},
 }
 
 // builtinCapabilities are always reported available. They describe daemon
