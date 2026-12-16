@@ -4,6 +4,7 @@
 package jobengine
 
 import (
+	"slices"
 	"context"
 	"errors"
 	"fmt"
@@ -67,7 +68,7 @@ func (e *JobEngine) ActiveJobIDs() []uint {
 		}
 		return true
 	})
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	return ids
 }
 
