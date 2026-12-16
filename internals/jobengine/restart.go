@@ -84,14 +84,20 @@ func RestartDaemon(ctx context.Context) error {
 // process is being replaced); returns an error when the restart failed, in
 // which case the caller must report the job as failed.
 func (e *JobEngine) finishSelfUpdate(ctx context.Context, jobID uint, action string, lb *LogBatcher, logf func(string, ...any)) error {
-	logf("[update] updated successfully, restarting...")
-	lb.flushNow()
-
-	reportSuccess := func() {
+	return finishSelfUpdateWithComplete(ctx, jobID, action, lb, logf, func() {
 		if err := e.client.CompleteJob(ctx, jobID, "success", "", action, nil); err != nil {
 			log.Printf("complete job %d failed: %v", jobID, err)
 		}
-	}
+	})
+}
+
+// finishSelfUpdateWithComplete is the shared ordering for self_update: under
+// systemd the restart is queued first and success is reported before the
+// process stops; without systemd re-exec never returns on success, so the
+// success report must already be out before RestartDaemon runs.
+func finishSelfUpdateWithComplete(ctx context.Context, jobID uint, action string, lb *LogBatcher, logf func(string, ...any), reportSuccess func()) error {
+	logf("[update] updated successfully, restarting...")
+	lb.flushNow()
 
 	if !underSystemd() {
 		// Re-exec never returns on success: the result must go out first.
