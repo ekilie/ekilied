@@ -10,7 +10,7 @@ import (
 
 func runDeployAction(ac *ActionContext) (any, error) {
 	ac.Logf("[deploy] deploying %s...", ac.SiteName)
-	if err := runDeployScript(ac.DeployLk, ac.Ctx, ac.SiteName, ac.Params, ac.Log, ac.Logf); err != nil {
+	if err := runDeployScript(ac.DeployLk, ac.JobID, ac.Ctx, ac.SiteName, ac.Params, ac.Log, ac.Logf); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -18,11 +18,11 @@ func runDeployAction(ac *ActionContext) (any, error) {
 
 // runDeployScript performs the full deploy workflow: acquire lock, clone/pull repo,
 // copy env.example, write .env, write deploy script, and run it.
-func runDeployScript(deployLk *DeployLock, ctx context.Context, siteName string, params map[string]any, lb *LogBatcher, logf func(string, ...any)) error {
-	if !deployLk.TryAcquire(siteName, 0) {
-		return fmt.Errorf("deploy already in progress for site: %s", siteName)
+func runDeployScript(deployLk *DeployLock, jobID uint, ctx context.Context, siteName string, params map[string]any, lb *LogBatcher, logf func(string, ...any)) error {
+	if err := deployLk.TryAcquire(siteName, jobID); err != nil {
+		return err
 	}
-	defer deployLk.Release(siteName)
+	defer deployLk.Release(siteName, jobID)
 
 	dir, err := siteDirPath(siteName)
 	if err != nil {
