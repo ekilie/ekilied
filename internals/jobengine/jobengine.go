@@ -4,12 +4,11 @@
 package jobengine
 
 import (
-	"slices"
 	"context"
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
