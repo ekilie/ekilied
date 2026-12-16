@@ -1,7 +1,6 @@
 package jobengine
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -16,7 +15,7 @@ import (
 	"github.com/shirou/gopsutil/v4/net"
 )
 
-func (e *JobEngine) runDiagnostics(ctx context.Context, jobID uint, action string, lb *LogBatcher, logf func(string, ...any)) {
+func runDiagnostics(lb *LogBatcher, logf func(string, ...any)) map[string]any {
 	logf("[diag] gathering server metrics...")
 	diagStarted := time.Now()
 
@@ -101,7 +100,7 @@ func (e *JobEngine) runDiagnostics(ctx context.Context, jobID uint, action strin
 	// per-section flushes added churn without showing logs any sooner.
 	lb.flushNow()
 
-	result := buildDiagnosticsResult(diagnosticsInputs{
+	return buildDiagnosticsResult(diagnosticsInputs{
 		hostname:      hostname,
 		version:       config.Version,
 		duration:      duration,
@@ -115,9 +114,6 @@ func (e *JobEngine) runDiagnostics(ctx context.Context, jobID uint, action strin
 		uptimeOK:      upErr == nil,
 		hostInfo:      hostInfo,
 	})
-	if err := e.client.CompleteJob(ctx, jobID, "success", "", action, result); err != nil {
-		log.Printf("complete job %d failed: %v", jobID, err)
-	}
 }
 
 // diagnosticsSchemaVersion versions the diagnostics result payload. The

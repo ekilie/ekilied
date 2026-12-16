@@ -33,30 +33,6 @@ var validDaemonName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // nginx config.
 var validDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
-// siteScopedActions operate on a site directory and require a valid site_name.
-var siteScopedActions = map[string]bool{
-	"site_create":       true,
-	"site_delete":       true,
-	"site_sync":         true,
-	"command":           true,
-	"deploy":            true,
-	"read_env":          true,
-	"write_env":         true,
-	"update_env":        true,
-	"site_raw_nginx":    true,
-	"read_nginx_config": true,
-	"daemon_create":     true,
-	"daemon_delete":     true,
-	"daemon_restart":    true,
-}
-
-// daemonActions additionally require a valid daemon name.
-var daemonActions = map[string]bool{
-	"daemon_create":  true,
-	"daemon_delete":  true,
-	"daemon_restart": true,
-}
-
 // validateSiteName rejects any name that could escape the site root when
 // interpolated into a path, a config filename, or a supervisor program name.
 func validateSiteName(siteName string) error {
@@ -85,49 +61,29 @@ func validateDomain(domain string) error {
 
 // validateActionParams rejects job params that would reach filesystem paths,
 // nginx config filenames, or supervisor program names before any work starts.
-// Path builders validate again defensively.
+// Scope and action-specific validators are declared on the ActionSpec so every
+// registered action carries its own rules. Path builders validate again
+// defensively. Unknown actions pass validation here and fail as unknown in the
+// engine.
 func validateActionParams(action string, params map[string]any) error {
-	if siteScopedActions[action] {
+	spec, ok := actionRegistry[action]
+	if !ok {
+		return nil
+	}
+	if spec.SiteScoped {
 		siteName, _ := params["site_name"].(string)
 		if err := validateSiteName(siteName); err != nil {
 			return err
 		}
 	}
-	if daemonActions[action] {
+	if spec.DaemonScoped {
 		name, _ := params["name"].(string)
 		if err := validateDaemonName(name); err != nil {
 			return err
 		}
 	}
-	switch action {
-	case "ssh_key_sync":
-		_, keys, err := parseSSHKeySyncParams(params)
-		if err != nil {
-			return err
-		}
-		if _, err := normalizeSSHKeyList(keys); err != nil {
-			return err
-		}
-	case "ssh_key_add", "ssh_key_remove":
-		publicKey, _ := params["public_key"].(string)
-		if _, err := normalizeSSHPublicKey(publicKey); err != nil {
-			return err
-		}
-	case "sshnitch_configure":
-		if _, err := parseSSHNitchConfigParams(params); err != nil {
-			return err
-		}
-	case "system_dns_repair":
-		if value, ok := params["force"]; ok {
-			if _, ok := value.(bool); !ok {
-				return fmt.Errorf("force must be a boolean")
-			}
-		}
-		for _, host := range stringSliceParam(params["check_hosts"]) {
-			if err := validateDomain(strings.ToLower(host)); err != nil {
-				return err
-			}
-		}
+	if spec.Validate != nil {
+		return spec.Validate(params)
 	}
 	return nil
 }
