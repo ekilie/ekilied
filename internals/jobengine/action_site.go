@@ -24,7 +24,7 @@ func runSiteDeleteAction(ac *ActionContext) (any, error) {
 
 func runSiteSyncAction(ac *ActionContext) (any, error) {
 	ac.Logf("[sync] syncing site %s...", ac.SiteName)
-	if err := syncSite(ac.DeployLk, ac.Ctx, ac.SiteName, ac.Params, ac.Log, ac.Logf); err != nil {
+	if err := syncSite(ac.DeployLk, ac.JobID, ac.Ctx, ac.SiteName, ac.Params, ac.Log, ac.Logf); err != nil {
 		return nil, err
 	}
 	return nil, nil

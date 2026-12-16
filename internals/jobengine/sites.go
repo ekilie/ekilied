@@ -84,11 +84,11 @@ func createSite(ctx context.Context, out io.Writer, siteName string, params map[
 // syncSite performs a manual repository sync (clone or fetch+checkout) without
 // running a deploy script. It shares the per-site deploy lock with deploys so a
 // sync cannot race an in-progress deploy. It does not write .env or run scripts.
-func syncSite(deployLk *DeployLock, ctx context.Context, siteName string, params map[string]any, lb *LogBatcher, logf func(string, ...any)) error {
-	if !deployLk.TryAcquire(siteName, 0) {
-		return fmt.Errorf("deploy already in progress for site: %s", siteName)
+func syncSite(deployLk *DeployLock, jobID uint, ctx context.Context, siteName string, params map[string]any, lb *LogBatcher, logf func(string, ...any)) error {
+	if err := deployLk.TryAcquire(siteName, jobID); err != nil {
+		return err
 	}
-	defer deployLk.Release(siteName)
+	defer deployLk.Release(siteName, jobID)
 
 	repoDir, err := siteRepoPath(siteName)
 	if err != nil {
